@@ -73,16 +73,6 @@ async function refreshHarness(announce) {
   toast(`hehehe 하네스 새 버전 ${state.harness.latest}이 있습니다 (설치됨: ${where}).\n위쪽 메뉴의 에이전트 → hehehe 하네스에서 업데이트할 수 있습니다.`, 9000);
 }
 
-function harnessSummary() {
-  const harness = state.harness;
-  if (!harness) return '상태를 확인하는 중입니다';
-  const lines = Object.entries(HARNESS_SCOPES).map(
-    ([scope, label]) => `${label}: ${harness.installed[scope] ? `${harness.installed[scope]} 설치됨` : '설치 안 됨'}`,
-  );
-  lines.push(harness.latest ? `최신 버전: ${harness.latest}` : '최신 버전을 확인하지 못했습니다');
-  return lines.join('\n');
-}
-
 async function installHarness(scope) {
   const label = HARNESS_SCOPES[scope];
   toast(`hehehe 하네스를 ${label}에 설치하고 있습니다… (1분쯤 걸릴 수 있습니다)`, 0);
@@ -686,7 +676,6 @@ function menuItems(name, anchor) {
     return [
       ...state.config.agents.map((agent) => ({
         label: `새 대화 — ${agent.name}`,
-        sub: '폴더를 고르면 새 칸이 열립니다',
         onClick: () => setTimeout(() => chooseFolder(anchor, (dir) => openPane(agent.id, dir)), 0),
       })),
       null,
@@ -713,12 +702,11 @@ function menuItems(name, anchor) {
   if (name === 'agent') {
     const auto = state.config.autoUpdate !== false;
     return [
-      { label: '에이전트 관리…', sub: 'CLI 등록, 실행 명령, 대화 기록 방식', onClick: openAgentsModal },
+      { label: '에이전트 관리…', onClick: openAgentsModal },
       null,
       { label: 'CLI 업데이트 지금 확인', onClick: () => runUpdates(true) },
       {
         label: `앱을 켤 때 CLI 자동 업데이트: ${auto ? '켜짐' : '꺼짐'}`,
-        sub: '누르면 바뀝니다',
         onClick: async () => {
           const config = await deck.setAutoUpdate(!auto);
           state.config.autoUpdate = config.autoUpdate;
@@ -726,26 +714,13 @@ function menuItems(name, anchor) {
         },
       },
       null,
-      { label: 'hehehe 하네스', sub: harnessSummary() },
+      // 하네스: 상태 설명 없이 할 수 있는 일만 보여 준다(새 버전이 있으면 '업데이트'로 바뀐다).
       ...Object.entries(HARNESS_SCOPES).map(([scope, label]) => {
         const current = state.harness && state.harness.installed[scope];
         const outdated = state.harness && state.harness.outdated.includes(scope);
-        return {
-          label: `${label}에 ${current ? (outdated ? '업데이트' : '다시 설치') : '설치'}`,
-          sub:
-            scope === 'global'
-              ? 'npx harness-hehehe@latest install --global'
-              : 'npx harness-hehehe@latest install --claude',
-          onClick: () => installHarness(scope),
-        };
+        const action = current ? (outdated ? '업데이트' : '다시 설치') : '설치';
+        return { label: `hehehe 하네스 ${action} — ${label}`, onClick: () => installHarness(scope) };
       }),
-      {
-        label: '하네스 상태 다시 확인',
-        onClick: async () => {
-          await refreshHarness(false);
-          toast(harnessSummary(), 6000);
-        },
-      },
     ];
   }
   if (name === 'usage') {
@@ -753,18 +728,12 @@ function menuItems(name, anchor) {
     for (const agent of state.config.agents) {
       const known = state.agentLimits[agent.id];
       if (!agent.history) continue;
-      const summary = known
-        ? known.limits.map((limit) => `${limit.label} ${limit.usedPercent}% 사용 · ${formatReset(limit.resetsAt)}`).join('\n')
-        : '아직 정보가 없습니다';
-      items.push({
-        label: `${agent.name}`,
-        sub: `${summary}${known ? `\n${relativeTime(known.at)} 기준` : ''}`,
-      });
+      const summary = known ? known.limits.map((limit) => `${limit.label} ${limit.usedPercent}%`).join(' · ') : '정보 없음';
+      items.push({ label: `${agent.name} — ${summary}` });
     }
     items.push(null);
     items.push({
       label: '모두 지금 확인',
-      sub: 'Claude에는 가장 작은 요청을 한 번 보냅니다',
       onClick: async () => {
         toast('사용량을 확인하고 있습니다…', 0);
         await Promise.all(state.config.agents.filter((agent) => agent.history).map((agent) => fetchLimits(agent, true)));
@@ -777,7 +746,6 @@ function menuItems(name, anchor) {
     { label: '단축키', onClick: showShortcuts },
     {
       label: '설정 폴더 열기',
-      sub: 'config.json이 있는 폴더',
       onClick: async () => deck.openFolder((await deck.appInfo()).settingsFolder),
     },
     {
@@ -1245,10 +1213,9 @@ function openComposerMenu(anchor) {
   const entry = entryOf(state.focusedId);
   const pane = state.panes.get(state.focusedId);
   const items = [
-    { label: '이미지 첨부…', sub: '입력창에 Ctrl+V로 붙여넣어도 됩니다', onClick: pickImages },
+    { label: '이미지 첨부…', onClick: pickImages },
     {
       label: '파일 경로 넣기…',
-      sub: '고른 파일의 경로를 입력창에 적습니다',
       onClick: async () => {
         const paths = await deck.pickPaths({ directory: false, startPath: entry ? entry.cwd : undefined });
         if (paths.length) insertIntoPrompt(paths.map((file) => `\`${file}\``).join(' '));
@@ -1263,7 +1230,6 @@ function openComposerMenu(anchor) {
     },
     {
       label: 'Git 변경 리뷰 요청 문구',
-      sub: '커밋하지 않은 변경 사항을 리뷰해 달라는 문구를 채웁니다',
       onClick: () =>
         fillPrompt(
           '현재 작업 폴더의 커밋되지 않은 변경 사항(git status, git diff)을 리뷰해줘. 버그, 회귀, 빠진 테스트 위주로 봐줘.',
@@ -2084,11 +2050,11 @@ async function init() {
     showMenu($('#agents-add'), [
       ...PRESETS.map((preset) => ({
         label: preset.label,
-        sub: taken.has(preset.command) ? `${preset.command} · 이미 등록됨` : preset.command,
+        sub: taken.has(preset.command) ? '이미 등록됨' : '',
         onClick: () => addRow(preset),
       })),
       null,
-      { label: '직접 입력', sub: '목록에 없는 CLI', onClick: () => addRow(null) },
+      { label: '직접 입력', onClick: () => addRow(null) },
     ]);
   });
   $('#agents-cancel').addEventListener('click', closeAgentsModal);
