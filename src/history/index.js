@@ -28,7 +28,16 @@ function listAll(kind) {
   return items
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, MAX_PER_KIND)
-    .map((item) => ({ ...item, kind }));
+    .map((item) => {
+      // 왼쪽 목록에서 대화 아래에 펼쳐 보일 하위 에이전트
+      let subs = [];
+      try {
+        subs = provider.subagents ? provider.subagents(item.id) : [];
+      } catch {
+        subs = [];
+      }
+      return { ...item, kind, subs };
+    });
 }
 
 function subagents(kind, id) {

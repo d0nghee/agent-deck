@@ -25,6 +25,7 @@ const state = {
   history: null, // 모든 폴더의 예전 대화 [{ kind, id, title, cwd, updatedAt }]. 아직 못 읽었으면 null
   expanded: new Set(), // 대화 목록을 모두 펼친 에이전트
   showAutomated: new Set(), // '다른 도구가 실행한 대화'를 펼친 에이전트
+  openSubs: new Set(), // 왼쪽 목록에서 하위 에이전트를 펼쳐 둔 대화
   subView: null, // 하위 에이전트 대화를 보여 주는 채팅 화면
   collapsed: new Set(JSON.parse(localStorage.getItem('collapsedAgents') || '[]')), // 목록을 접어 둔 에이전트
   gitOpen: false,
@@ -619,17 +620,7 @@ async function refreshSubs(pane) {
     }
     // 이 대화가 다른 CLI에게 시킨 작업도 함께 보여 준다.
     for (const item of state.history || []) {
-      if (isAutomated(item) && parentOf(item) === id) {
-        list.push({
-          ref: item.id,
-          title: item.title,
-          type: `${kindLabel(item.kind)} 실행`,
-          finished: Date.now() - item.updatedAt > 60 * 1000,
-          toolUseId: '',
-          updatedAt: item.updatedAt,
-          external: { kind: item.kind, id: item.id },
-        });
-      }
+      if (isAutomated(item) && parentOf(item) === id) list.push(externalSub(item));
     }
     if (entryOf(pane.id) !== entry || entry.conversationId !== id) return; // 그 사이 대화가 바뀜
     list.sort((a, b) => a.updatedAt - b.updatedAt);
@@ -660,15 +651,13 @@ function renderSubStrip(pane) {
   }
 }
 
-async function openSubagent(pane, sub) {
-  const entry = entryOf(pane.id);
-  if (!entry) return;
-  const agent = agentOf(entry.agentId);
+// 하위 에이전트의 대화를 읽기 전용 창으로 보여 준다. agent와 conversationId는 부모 대화의 것이다.
+async function showSubagent(agent, conversationId, sub) {
   let items = [];
   try {
     items = sub.external
       ? await deck.transcript(sub.external)
-      : await deck.subTranscript({ kind: agent.history, id: entry.conversationId, ref: sub.ref });
+      : await deck.subTranscript({ kind: agent.history, id: conversationId, ref: sub.ref });
   } catch {
     items = [];
   }
@@ -681,6 +670,39 @@ async function openSubagent(pane, sub) {
   state.subView.load(items);
   $('#sub-title').textContent = `하위 에이전트 · ${sub.title}`;
   $('#sub-modal').classList.remove('hidden');
+}
+
+function openSubagent(pane, sub) {
+  const entry = entryOf(pane.id);
+  if (entry) showSubagent(agentOf(entry.agentId), entry.conversationId, sub);
+}
+
+// 다른 CLI에게 시킨 실행(부모 대화의 임시 폴더에서 돌린 것)을 하위 에이전트 항목 모양으로 바꾼다.
+function externalSub(item) {
+  return {
+    ref: item.id,
+    title: item.title,
+    type: `${kindLabel(item.kind)} 실행`,
+    finished: Date.now() - item.updatedAt > 60 * 1000,
+    toolUseId: '',
+    updatedAt: item.updatedAt,
+    external: { kind: item.kind, id: item.id },
+  };
+}
+
+// 그 대화 아래에 보여 줄 것들: 그 대화가 띄운 하위 에이전트와, 그 대화가 다른 CLI에게 시킨 실행
+function childrenOf(conversation) {
+  const list = [...(conversation.subs || [])];
+  for (const item of state.history || []) {
+    if (isAutomated(item) && parentOf(item) === conversation.id) list.push(externalSub(item));
+  }
+  return list.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+// 부모 대화가 목록에 있어서 그 아래에 보이는 자동 실행 대화인지
+function hasListedParent(item) {
+  const parent = parentOf(item);
+  return Boolean(parent) && (state.history || []).some((other) => other.id === parent);
 }
 
 // 채팅의 '하위 에이전트' 도구 카드에서 "대화 보기"를 눌렀을 때
@@ -1210,7 +1232,8 @@ function renderAgents() {
     if (agent.history) {
       const everything = (state.history || []).filter((item) => item.kind === agent.history);
       const items = everything.filter((item) => !isAutomated(item));
-      const automated = everything.filter(isAutomated);
+      // 부모 대화 아래에 이미 보이는 것은 '다른 도구가 실행한 대화'에서 뺀다.
+      const automated = everything.filter((item) => isAutomated(item) && !hasListedParent(item));
       const expanded = state.expanded.has(agent.id);
       const shown = expanded ? items : items.slice(0, HISTORY_COLLAPSED);
       for (const item of shown) {
@@ -1225,6 +1248,29 @@ function renderAgents() {
             onClick: (e) => openConversation(item, agent, e.ctrlKey),
           }),
         );
+        // 이 대화가 띄운 하위 에이전트는 바로 아래에 접어 둔다.
+        const children = childrenOf(item);
+        if (children.length) {
+          const opened = state.openSubs.has(item.id);
+          const toggle = el('button', 'h-sub-toggle', `${opened ? '▾' : '▸'} 하위 에이전트 ${children.length}`);
+          toggle.addEventListener('click', () => {
+            if (opened) state.openSubs.delete(item.id);
+            else state.openSubs.add(item.id);
+            renderAgents();
+          });
+          group.append(toggle);
+          if (opened) {
+            for (const sub of children) {
+              const row = el('button', `h-sub-row ${sub.finished ? '' : 'running'}`);
+              row.title = [sub.title, sub.type, sub.finished ? relativeTime(sub.updatedAt) : '진행 중', '클릭하면 대화를 봅니다']
+                .filter(Boolean)
+                .join('\n');
+              row.append(el('span', 'sub-chip-dot'), el('span', 'h-sub-text', sub.title));
+              row.addEventListener('click', () => showSubagent(agent, item.id, sub));
+              group.append(row);
+            }
+          }
+        }
       }
       if (items.length > HISTORY_COLLAPSED) {
         const more = el('button', 'h-more', expanded ? '접기' : `더 보기 (${items.length - HISTORY_COLLAPSED})`);
