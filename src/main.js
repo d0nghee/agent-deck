@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const pty = require('@lydell/node-pty');
 const history = require('./history');
+const { cliEnv } = require('./env');
+const { createChatManager, CHAT_KINDS, SANDBOXES } = require('./chat');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -34,9 +36,11 @@ const MAX_RECENT_FOLDERS = 8;
 //   agents: 쓸 수 있는 에이전트 목록. command가 비어 있으면 빈 셸만 띄운다.
 //   panes: 열려 있는 터미널 칸. 칸마다 에이전트와 작업 폴더를 따로 갖는다.
 //          conversationId가 있으면 앱을 다시 켤 때 그 대화를 이어 연다.
+//          view는 'chat'(말풍선 화면) 또는 'terminal'(CLI 화면 그대로). sandbox는 Codex 채팅의 허용 범위.
 //   recentFolders: 최근에 쓴 폴더(새 대화의 기본 폴더 후보).
 let win = null;
 let config = null;
+let chatManager = null;
 const ptys = new Map(); // key: paneId
 
 function configPath() {
@@ -89,12 +93,18 @@ function cleanAgents(list) {
   return result;
 }
 
-function cleanPanes(list, agentIds) {
+// 채팅 화면을 쓸 수 있는 에이전트인지(구조화된 출력 모드가 있는 CLI)
+function supportsChat(agent) {
+  return Boolean(agent && agent.command && CHAT_KINDS.includes(agent.history));
+}
+
+function cleanPanes(list, agents) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
   const result = [];
   for (const item of list) {
-    if (!item || typeof item.cwd !== 'string' || !item.cwd || !agentIds.has(item.agentId)) continue;
+    const agent = item && agents.find((a) => a.id === item.agentId);
+    if (!agent || typeof item.cwd !== 'string' || !item.cwd) continue;
     let id = typeof item.id === 'string' && item.id && !seen.has(item.id) ? item.id : newId('p');
     seen.add(id);
     result.push({
@@ -102,6 +112,9 @@ function cleanPanes(list, agentIds) {
       agentId: item.agentId,
       cwd: item.cwd,
       conversationId: isResumeId(item.conversationId) ? item.conversationId : null,
+      // 보기 방식이 없는 예전 설정은 가능하면 채팅 화면으로 둔다.
+      view: supportsChat(agent) && item.view !== 'terminal' ? 'chat' : 'terminal',
+      sandbox: SANDBOXES.includes(item.sandbox) ? item.sandbox : 'workspace-write',
     });
   }
   return result;
@@ -121,12 +134,10 @@ function loadConfig() {
       command: (raw.commands && raw.commands[agent.id]) || agent.command, // 아주 예전 형식
     }));
   }
-  const agentIds = new Set(agents.map((a) => a.id));
-
   let panes;
   let recentFolders = Array.isArray(raw.recentFolders) ? raw.recentFolders.filter((f) => typeof f === 'string') : [];
   if (Array.isArray(raw.panes)) {
-    panes = cleanPanes(raw.panes, agentIds);
+    panes = cleanPanes(raw.panes, agents);
   } else {
     // 예전 형식(폴더별 세션)에서 넘어오는 경우: 보고 있던 세션의 칸만 옮기고, 나머지 폴더는 최근 폴더로 남긴다.
     const sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).filter((s) => s && typeof s.cwd === 'string');
@@ -136,7 +147,7 @@ function loadConfig() {
           (Array.isArray(active.panes) ? active.panes : agents.slice(0, 2).map((a) => ({ agentId: a.id }))).map(
             (p) => ({ ...p, cwd: active.cwd }),
           ),
-          agentIds,
+          agents,
         )
       : [];
     recentFolders = [...(active ? [active.cwd] : []), ...sessions.map((s) => s.cwd), ...recentFolders];
@@ -187,6 +198,7 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
   const pane = findPane(paneId);
   const agent = config.agents.find((a) => a.id === pane.agentId);
   if (!agent) throw new Error('이 칸의 에이전트가 목록에서 삭제되었습니다.');
+  if (pane.view !== 'terminal') throw new Error('채팅 화면인 칸에서는 터미널을 띄우지 않습니다.');
   if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
 
   killPty(paneId);
@@ -214,7 +226,7 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
     cols: Math.max(20, cols || 80),
     rows: Math.max(5, rows || 24),
     cwd: pane.cwd,
-    env: process.env,
+    env: cliEnv(),
   });
   const entry = { proc };
   ptys.set(paneId, entry);
@@ -345,7 +357,15 @@ function registerIpc() {
   ipcMain.handle('pane:add', (_e, { agentId, cwd }) => {
     if (!config.agents.some((a) => a.id === agentId)) throw new Error('에이전트를 찾을 수 없습니다.');
     if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
-    const pane = { id: newId('p'), agentId, cwd, conversationId: null };
+    const agent = config.agents.find((a) => a.id === agentId);
+    const pane = {
+      id: newId('p'),
+      agentId,
+      cwd,
+      conversationId: null,
+      view: supportsChat(agent) ? 'chat' : 'terminal',
+      sandbox: 'workspace-write',
+    };
     config.panes.push(pane);
     rememberFolder(cwd);
     saveConfig();
@@ -354,6 +374,7 @@ function registerIpc() {
 
   ipcMain.handle('pane:remove', (_e, paneId) => {
     killPty(paneId);
+    chatManager.close(paneId);
     config.panes = config.panes.filter((p) => p.id !== paneId);
     saveConfig();
     return config;
@@ -364,6 +385,7 @@ function registerIpc() {
     const pane = findPane(paneId);
     if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
     killPty(paneId);
+    chatManager.close(paneId);
     pane.cwd = cwd;
     pane.conversationId = null;
     rememberFolder(cwd);
@@ -385,12 +407,64 @@ function registerIpc() {
     // 삭제된 에이전트를 쓰던 칸은 함께 닫는다.
     for (const pane of config.panes) {
       if (!ids.has(pane.agentId)) killPty(pane.id);
+      chatManager.close(pane.id); // 바뀐 명령이 다음 메시지부터 적용되도록 드라이버를 새로 만든다
     }
-    config.panes = config.panes.filter((p) => ids.has(p.agentId));
     config.agents = agents;
+    config.panes = cleanPanes(config.panes, agents);
+    for (const paneId of [...ptys.keys()]) {
+      const pane = config.panes.find((p) => p.id === paneId);
+      if (!pane || pane.view !== 'terminal') killPty(paneId);
+    }
     saveConfig();
     return config;
   });
+
+  // 칸의 보기 방식을 바꾼다(채팅 ↔ 터미널). 같은 대화를 다른 화면으로 이어 볼 수 있다.
+  ipcMain.handle('pane:setView', (_e, { paneId, view }) => {
+    const pane = findPane(paneId);
+    const agent = config.agents.find((a) => a.id === pane.agentId);
+    if (view === 'chat' && !supportsChat(agent)) throw new Error('이 에이전트는 채팅 화면을 지원하지 않습니다.');
+    killPty(paneId);
+    chatManager.close(paneId);
+    pane.view = view === 'chat' ? 'chat' : 'terminal';
+    saveConfig();
+    return config;
+  });
+
+  ipcMain.handle('pane:setSandbox', (_e, { paneId, sandbox }) => {
+    const pane = findPane(paneId);
+    if (SANDBOXES.includes(sandbox)) pane.sandbox = sandbox;
+    saveConfig();
+    return config;
+  });
+
+  // 채팅 칸을 연다: 대화를 바꾸거나(resumeId) 새 대화로 비우고, 예전 대화면 그 내용을 돌려준다.
+  ipcMain.handle('chat:open', (_e, { paneId, resumeId }) => {
+    const pane = findPane(paneId);
+    const agent = config.agents.find((a) => a.id === pane.agentId);
+    if (pane.view !== 'chat' || !supportsChat(agent)) throw new Error('채팅 화면을 쓸 수 없는 칸입니다.');
+    if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
+    if (resumeId && !isResumeId(resumeId)) throw new Error('대화 ID 형식이 올바르지 않습니다.');
+    chatManager.close(paneId);
+    pane.conversationId = resumeId || null;
+    saveConfig();
+    if (!resumeId) return [];
+    try {
+      return history.kinds[agent.history].transcript(resumeId);
+    } catch {
+      return [];
+    }
+  });
+
+  ipcMain.handle('chat:send', (_e, { paneId, text }) => {
+    const pane = findPane(paneId);
+    const agent = config.agents.find((a) => a.id === pane.agentId);
+    if (pane.view !== 'chat' || !supportsChat(agent)) throw new Error('채팅 화면을 쓸 수 없는 칸입니다.');
+    if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
+    return chatManager.ensure(pane, agent).send(String(text ?? ''));
+  });
+  ipcMain.handle('chat:interrupt', (_e, paneId) => chatManager.interrupt(paneId));
+  ipcMain.handle('chat:permission', (_e, { requestId, allow }) => chatManager.answer(requestId, Boolean(allow)));
 
   ipcMain.handle('pty:start', (_e, args) => startPty(args));
   ipcMain.on('pty:write', (_e, { paneId, data }) => {
@@ -449,11 +523,28 @@ app.setAppUserModelId('local.agent-deck');
 app.whenReady().then(() => {
   config = loadConfig();
   saveConfig(); // 예전 형식에서 옮겨 온 내용을 바로 저장한다
+  chatManager = createChatManager({
+    shell: config.shell,
+    tempDir: path.join(app.getPath('userData'), 'mcp'),
+    nodePath: process.execPath,
+    emit: (paneId, event) => {
+      if (event.type === 'session') {
+        // 새 대화의 ID가 정해지면 기록해 둔다(다음 실행 때 이어 열기 위해).
+        const pane = config.panes.find((p) => p.id === paneId);
+        if (pane && pane.conversationId !== event.id && isResumeId(event.id)) {
+          pane.conversationId = event.id;
+          saveConfig();
+        }
+      }
+      send('chat:event', { paneId, event });
+    },
+  });
   registerIpc();
   createWindow();
 });
 
 app.on('window-all-closed', () => {
   for (const paneId of [...ptys.keys()]) killPty(paneId);
+  if (chatManager) chatManager.closeAll();
   app.quit();
 });

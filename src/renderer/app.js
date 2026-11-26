@@ -1,10 +1,11 @@
-/* global Terminal, FitAddon, deck */
+/* global Terminal, FitAddon, deck, createChatView */
 'use strict';
 
 const IDLE_MS = 4000; // 출력이 이만큼 멈추면 "완료 또는 입력 대기"로 본다
 const GIT_POLL_MS = 5000;
 const HISTORY_POLL_MS = 15000;
 const HISTORY_COLLAPSED = 8; // 에이전트마다 기본으로 보여 줄 대화 수
+const CHAT_KINDS = ['claude', 'codex']; // 채팅 화면을 쓸 수 있는 CLI 종류
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, className, text) => {
@@ -145,54 +146,60 @@ function showMenu(anchor, items) {
 // ---------- 터미널 칸 ----------
 
 function createPane(paneId) {
-  const root = el('div', 'pane');
+  const entry = entryOf(paneId);
+  const isChat = entry.view === 'chat';
+  const root = el('div', `pane ${isChat ? 'chat-pane' : 'term-pane'}`);
 
   const head = el('div', 'pane-head');
   const name = el('span', 'pane-name');
   const folder = el('button', 'pane-folder');
+  const sandbox = el('select', 'pane-sandbox hidden');
+  sandbox.title = 'Codex가 할 수 있는 일의 범위. 채팅 화면에서는 작업마다 묻지 않고 이 범위 안에서 실행합니다.';
+  for (const [value, label] of [
+    ['read-only', '읽기 전용'],
+    ['workspace-write', '폴더 안 수정'],
+    ['danger-full-access', '전체 허용'],
+  ]) {
+    const option = el('option', '', label);
+    option.value = value;
+    sandbox.append(option);
+  }
   const status = el('span', 'pane-state', '');
   const handoff = el('button', 'btn ghost small', '넘기기');
-  handoff.title = '터미널에서 드래그해 선택한 내용을 다른 칸에 검토 요청으로 넘깁니다 (선택이 안 되면 Shift+드래그)';
+  handoff.title = isChat
+    ? '마지막 답변(또는 드래그해 선택한 부분)을 다른 칸에 검토 요청으로 넘깁니다'
+    : '터미널에서 드래그해 선택한 내용을 다른 칸에 검토 요청으로 넘깁니다 (선택이 안 되면 Shift+드래그)';
   const resume = el('button', 'btn ghost small', '이어 열기');
   resume.title = '이 폴더의 가장 최근 대화를 이어서 엽니다';
   const restart = el('button', 'btn ghost small', '새로 시작');
-  restart.title = 'CLI를 다시 실행해 새 대화를 시작합니다';
+  restart.title = '새 대화를 시작합니다';
+  const viewToggle = el('button', 'btn ghost small', isChat ? '터미널' : '채팅');
+  viewToggle.title = isChat
+    ? '같은 대화를 CLI 터미널 화면으로 엽니다 (슬래시 명령 등 터미널 전용 기능이 필요할 때)'
+    : '같은 대화를 채팅 화면으로 엽니다';
   const close = el('button', 'pane-close', '×');
   close.title = '이 칸 닫기';
   // 칸이 좁으면 버튼 묶음이 아랫줄로 내려가고, 이름과 폴더는 항상 보인다.
   const titleBox = el('div', 'pane-title');
-  titleBox.append(name, folder, status);
+  titleBox.append(name, folder, sandbox, status);
   const actions = el('div', 'pane-actions');
-  actions.append(handoff, resume, restart, close);
+  actions.append(handoff, resume, restart, viewToggle, close);
   head.append(titleBox, actions);
-
-  // 여백은 바깥 상자에 두고, 터미널 크기는 여백 없는 안쪽 상자 기준으로 맞춘다.
-  const termBox = el('div', 'pane-term');
-  const termHost = el('div', 'pane-term-inner');
-  termBox.append(termHost);
-  root.append(head, termBox);
-
-  const term = new Terminal({
-    fontFamily: "'Cascadia Mono', Consolas, 'Malgun Gothic', monospace",
-    fontSize: 13,
-    scrollback: 5000,
-    cursorBlink: true,
-    allowProposedApi: true,
-    theme: { background: '#0f1114', foreground: '#dfe3ea', cursor: '#dfe3ea' },
-  });
-  const fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
 
   const pane = {
     id: paneId,
+    view: entry.view,
     root,
     name,
     folder,
-    termHost,
+    sandbox,
+    viewToggle,
     status,
-    term,
-    fit,
     resumeButton: resume,
+    chat: null, // 채팅 화면일 때
+    term: null, // 터미널 화면일 때
+    fit: null,
+    termHost: null,
     grow: 1,
     opened: false,
     started: false,
@@ -204,42 +211,78 @@ function createPane(paneId) {
     observer: null,
   };
 
-  term.attachCustomKeyEventHandler((e) => {
-    if (e.type !== 'keydown' || !e.ctrlKey) return true;
-    const key = e.key.toLowerCase();
-    if (key === 'c' && term.hasSelection()) {
-      deck.writeClipboard(term.getSelection());
-      term.clearSelection();
-      e.preventDefault();
-      return false;
-    }
-    if (key === 'v') return false; // 브라우저 기본 붙여넣기에 맡긴다
-    return true;
-  });
+  if (isChat) {
+    pane.chat = createChatView({
+      onPermission: (requestId, allow) => deck.answerPermission({ requestId, allow }),
+      onInterrupt: () => deck.interruptChat(paneId),
+    });
+    root.append(head, pane.chat.root);
+  } else {
+    // 여백은 바깥 상자에 두고, 터미널 크기는 여백 없는 안쪽 상자 기준으로 맞춘다.
+    const termBox = el('div', 'pane-term');
+    const termHost = el('div', 'pane-term-inner');
+    termBox.append(termHost);
+    root.append(head, termBox);
 
-  term.onData((data) => {
-    deck.writePty({ paneId, data });
-    if (data === '\r') markBusy(pane); // 붙여넣기 안의 줄바꿈은 제외하고 Enter만
-  });
-  term.onResize(({ cols, rows }) => {
-    deck.resizePty({ paneId, cols, rows });
-  });
+    const term = new Terminal({
+      fontFamily: "'Cascadia Mono', Consolas, 'Malgun Gothic', monospace",
+      fontSize: 13,
+      scrollback: 5000,
+      cursorBlink: true,
+      allowProposedApi: true,
+      theme: { background: '#0f1114', foreground: '#dfe3ea', cursor: '#dfe3ea' },
+    });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    pane.term = term;
+    pane.fit = fit;
+    pane.termHost = termHost;
 
-  let frame = 0;
-  pane.observer = new ResizeObserver(() => {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => fitPane(pane));
-  });
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown' || !e.ctrlKey) return true;
+      const key = e.key.toLowerCase();
+      if (key === 'c' && term.hasSelection()) {
+        deck.writeClipboard(term.getSelection());
+        term.clearSelection();
+        e.preventDefault();
+        return false;
+      }
+      if (key === 'v') return false; // 브라우저 기본 붙여넣기에 맡긴다
+      return true;
+    });
+
+    term.onData((data) => {
+      deck.writePty({ paneId, data });
+      if (data === '\r') markBusy(pane); // 붙여넣기 안의 줄바꿈은 제외하고 Enter만
+    });
+    term.onResize(({ cols, rows }) => {
+      deck.resizePty({ paneId, cols, rows });
+    });
+
+    let timer = 0;
+    pane.observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fitPane(pane), 30);
+    });
+    termHost.addEventListener('focusin', () => setFocus(paneId));
+  }
 
   root.addEventListener('mousedown', () => setFocus(paneId));
-  termHost.addEventListener('focusin', () => setFocus(paneId));
-
   folder.addEventListener('click', () => changeFolder(pane));
+  sandbox.addEventListener('change', async () => {
+    state.config = await deck.setPaneSandbox({ paneId, sandbox: sandbox.value });
+  });
 
   handoff.addEventListener('click', () => {
-    const selection = term.getSelection().trim();
-    if (!selection) {
-      toast('먼저 터미널에서 넘길 내용을 드래그해 선택하세요. (안 되면 Shift+드래그)');
+    const picked = isChat
+      ? pane.chat.selectionText().trim() || pane.chat.lastAssistantText().trim()
+      : pane.term.getSelection().trim();
+    if (!picked) {
+      toast(
+        isChat
+          ? '넘길 답변이 아직 없습니다.'
+          : '먼저 터미널에서 넘길 내용을 드래그해 선택하세요. (안 되면 Shift+드래그)',
+      );
       return;
     }
     const others = state.config.panes.filter((p) => p.id !== paneId).map((p) => p.id);
@@ -251,7 +294,7 @@ function createPane(paneId) {
     renderTargets();
     fillPrompt(
       `다음은 ${agentOf(entryOf(paneId).agentId).name}가 낸 결과야. 검토해서 문제점과 개선할 점을 알려줘.\n\n` +
-        `-----\n${selection}\n-----`,
+        `-----\n${picked}\n-----`,
     );
     toast('입력창에 채웠습니다. 보낼 대상을 확인한 뒤 보내기를 누르세요.');
   });
@@ -259,8 +302,18 @@ function createPane(paneId) {
   restart.addEventListener('click', () => startPane(pane));
   resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
 
+  viewToggle.addEventListener('click', async () => {
+    if (pane.busy && !window.confirm('응답이 진행 중입니다. 중단하고 화면을 바꿀까요?')) return;
+    try {
+      // 설정의 보기 방식이 바뀌면 화면 정리 단계에서 이 칸을 새로 만들고 같은 대화를 이어 연다.
+      applyConfig(await deck.setPaneView({ paneId, view: isChat ? 'terminal' : 'chat' }));
+    } catch (error) {
+      toast(error.message);
+    }
+  });
+
   close.addEventListener('click', async () => {
-    if (!window.confirm(`"${paneLabel(paneId)}" 칸을 닫을까요?\n실행 중인 CLI가 종료됩니다. 대화 기록은 남습니다.`)) return;
+    if (!window.confirm(`"${paneLabel(paneId)}" 칸을 닫을까요?\n진행 중인 작업은 중단됩니다. 대화 기록은 남습니다.`)) return;
     applyConfig(await deck.removePane(paneId));
   });
 
@@ -269,8 +322,8 @@ function createPane(paneId) {
 
 function disposePane(pane) {
   clearTimeout(pane.idleTimer);
-  pane.observer.disconnect();
-  pane.term.dispose();
+  if (pane.observer) pane.observer.disconnect();
+  if (pane.term) pane.term.dispose();
   pane.root.remove();
 }
 
@@ -311,6 +364,10 @@ function syncPanes() {
       state.panes.delete(id);
       state.targets.delete(id);
       state.pendingResume.delete(id);
+    } else if (pane.view !== entryOf(id).view) {
+      // 보기 방식(채팅 ↔ 터미널)이 바뀐 칸은 새로 만든다. 아래에서 같은 대화를 이어 연다.
+      disposePane(pane);
+      state.panes.delete(id);
     }
   }
   for (const entry of entries) {
@@ -329,10 +386,16 @@ function syncPanes() {
     pane.name.style.color = agent.color;
     pane.folder.textContent = baseName(entry.cwd) || entry.cwd;
     pane.folder.title = `${entry.cwd}\n클릭하면 이 칸의 작업 폴더를 바꿉니다`;
-    pane.resumeButton.classList.toggle('hidden', !agent.resumeCommand);
+    const chatCapable = Boolean(agent.command) && CHAT_KINDS.includes(agent.history);
+    pane.resumeButton.classList.toggle('hidden', pane.chat ? !agent.history : !agent.resumeCommand);
+    pane.viewToggle.classList.toggle('hidden', !chatCapable);
+    pane.sandbox.classList.toggle('hidden', !(pane.chat && agent.history === 'codex'));
+    pane.sandbox.value = entry.sandbox || 'workspace-write';
     if (!pane.opened) {
-      pane.term.open(pane.termHost);
-      pane.observer.observe(pane.termHost);
+      if (pane.term) {
+        pane.term.open(pane.termHost);
+        pane.observer.observe(pane.termHost);
+      }
       pane.opened = true;
     }
     previous = pane;
@@ -345,10 +408,12 @@ function syncPanes() {
   if (!state.targets.size && state.focusedId) state.targets.add(state.focusedId);
   for (const [id, pane] of state.panes) pane.root.classList.toggle('focused', id === state.focusedId);
 
-  requestAnimationFrame(settle);
+  // 화면 갱신 주기에 맞추는 타이머는 창이 가려지거나 최소화되면 멈추므로 일반 타이머를 쓴다.
+  setTimeout(settle, 30);
 }
 
 function fitPane(pane) {
+  if (!pane.term) return;
   if (pane.termHost.clientWidth < 40 || pane.termHost.clientHeight < 40) return;
   try {
     pane.fit.fit();
@@ -371,28 +436,47 @@ function settle() {
 
 // options.resumeId: 그 대화를 이어 연다. options.resumeLatest: 최근 대화를 이어 연다. 없으면 새 대화.
 async function startPane(pane, options = {}) {
-  if (pane.opened) pane.term.reset();
-  pane.started = true; // 중복 실행 방지. 실패하면 아래에서 되돌린다.
+  const entry = entryOf(pane.id);
+  if (!entry) return;
+  let resumeId = options.resumeId;
+  if (pane.chat && options.resumeLatest) {
+    // 채팅 화면에서는 기록 목록에서 이 폴더의 가장 최근 대화를 찾아 연다.
+    const kind = agentOf(entry.agentId).history;
+    const latest = (state.history || []).find((item) => item.kind === kind && samePath(item.cwd, entry.cwd));
+    if (!latest) {
+      toast('이 폴더에서 이어 열 대화를 찾지 못했습니다.');
+      return;
+    }
+    resumeId = latest.id;
+  }
+  pane.started = true; // 중복 실행 방지
   pane.startedAt = Date.now();
   pane.knownIds = state.history ? new Set(state.history.map((item) => item.id)) : null;
-  const entry = entryOf(pane.id);
-  if (entry) entry.conversationId = options.resumeId || null;
+  entry.conversationId = resumeId || null;
   clearTimeout(pane.idleTimer);
   setPaneState(pane, { busy: false, attention: false });
   renderAgents();
   try {
-    await deck.startPty({
-      paneId: pane.id,
-      cols: pane.term.cols,
-      rows: pane.term.rows,
-      resumeId: options.resumeId,
-      resumeLatest: options.resumeLatest,
-    });
+    if (pane.chat) {
+      pane.chat.load(await deck.openChat({ paneId: pane.id, resumeId: resumeId || null }));
+    } else {
+      pane.term.reset();
+      await deck.startPty({
+        paneId: pane.id,
+        cols: pane.term.cols,
+        rows: pane.term.rows,
+        resumeId,
+        resumeLatest: options.resumeLatest,
+      });
+    }
   } catch (error) {
-    pane.started = false;
-    pane.term.writeln(`\r\n\x1b[31m실행 실패: ${error.message}\x1b[0m`);
-    pane.term.writeln('\x1b[90m폴더 이름을 눌러 다른 폴더를 고르거나 "새로 시작"을 눌러 다시 시도하세요.\x1b[0m');
-    pane.started = true; // 자동 재시도는 하지 않는다
+    if (pane.chat) {
+      pane.chat.load([]);
+      pane.chat.handle({ type: 'notice', text: `열지 못했습니다: ${error.message}` });
+    } else {
+      pane.term.writeln(`\r\n\x1b[31m실행 실패: ${error.message}\x1b[0m`);
+      pane.term.writeln('\x1b[90m폴더 이름을 눌러 다른 폴더를 고르거나 "새로 시작"을 눌러 다시 시도하세요.\x1b[0m');
+    }
   }
 }
 
@@ -400,6 +484,11 @@ function setFocus(paneId) {
   if (state.focusedId === paneId || !state.panes.has(paneId)) return;
   state.focusedId = paneId;
   for (const [id, pane] of state.panes) pane.root.classList.toggle('focused', id === paneId);
+  // 대상을 여러 개 골라 둔 게 아니면, 선택한 칸이 곧 보낼 대상이다.
+  if (state.targets.size <= 1) {
+    state.targets = new Set([paneId]);
+    renderTargets();
+  }
   renderFocus();
 }
 
@@ -444,24 +533,25 @@ async function openPane(agentId, cwd, resumeId) {
 function setPaneState(pane, patch) {
   Object.assign(pane, patch);
   pane.status.className = `pane-state ${pane.busy ? 'busy' : pane.attention ? 'attention' : ''}`;
-  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? '출력 멈춤 · 확인 필요' : '';
+  const waiting = pane.chat ? '확인 필요' : '출력 멈춤 · 확인 필요';
+  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? waiting : '';
+}
+
+// 창을 보고 있지 않을 때 Windows 알림으로 알린다. 알림을 누르면 그 칸으로 간다.
+function notifyAway(pane, body) {
+  if (document.hasFocus()) return;
+  const note = new Notification(paneLabel(pane.id), { body });
+  note.onclick = () => {
+    window.focus();
+    focusPane(pane.id);
+  };
 }
 
 function armIdle(pane) {
   clearTimeout(pane.idleTimer);
   pane.idleTimer = setTimeout(() => {
-    const watching = document.hasFocus();
-    setPaneState(pane, { busy: false, attention: !watching });
-    if (!watching) {
-      const note = new Notification(paneLabel(pane.id), {
-        body: '출력이 멈췄습니다. 작업이 끝났거나 입력을 기다리고 있습니다.',
-      });
-      note.onclick = () => {
-        window.focus();
-        setFocus(pane.id);
-        pane.term.focus();
-      };
-    }
+    setPaneState(pane, { busy: false, attention: !document.hasFocus() });
+    notifyAway(pane, '출력이 멈췄습니다. 작업이 끝났거나 입력을 기다리고 있습니다.');
     refreshHistory(); // 방금 끝난 대화의 제목과 순서를 반영한다
   }, IDLE_MS);
 }
@@ -477,16 +567,39 @@ window.addEventListener('focus', () => {
   }
 });
 
+deck.onChatEvent(({ paneId, event }) => {
+  const pane = state.panes.get(paneId);
+  if (!pane || !pane.chat) return;
+  if (event.type === 'session') {
+    const entry = entryOf(paneId);
+    if (entry) entry.conversationId = event.id;
+    renderAgents();
+    return;
+  }
+  pane.chat.handle(event);
+  if (event.type === 'turn') {
+    if (event.state === 'running') {
+      setPaneState(pane, { busy: true, attention: false });
+    } else {
+      setPaneState(pane, { busy: false, attention: !document.hasFocus() });
+      notifyAway(pane, event.error ? `응답이 중단되었습니다: ${event.error}` : '응답이 끝났습니다.');
+      refreshHistory();
+    }
+  } else if (event.type === 'permission') {
+    notifyAway(pane, '작업을 허용할지 묻고 있습니다.');
+  }
+});
+
 deck.onPtyData(({ paneId, data }) => {
   const pane = state.panes.get(paneId);
-  if (!pane) return;
+  if (!pane || !pane.term) return;
   pane.term.write(data);
   if (pane.busy) armIdle(pane);
 });
 
 deck.onPtyExit(({ paneId }) => {
   const pane = state.panes.get(paneId);
-  if (!pane) return;
+  if (!pane || !pane.term) return;
   clearTimeout(pane.idleTimer);
   setPaneState(pane, { busy: false, attention: false });
   pane.term.writeln('\r\n\x1b[90m[프로세스가 종료되었습니다. "새로 시작"을 누르면 다시 실행합니다.]\x1b[0m');
@@ -600,7 +713,8 @@ function focusPane(paneId) {
   const pane = state.panes.get(paneId);
   if (!pane) return;
   setFocus(paneId);
-  pane.term.focus();
+  if (pane.term) pane.term.focus();
+  else $('#prompt').focus();
 }
 
 // 새로 시작한 대화가 기록에 나타나면 그 칸의 대화로 연결한다(다음 실행 때 이어 열기 위해).
@@ -733,7 +847,20 @@ function sendPrompt() {
     toast('보낼 대상을 하나 이상 고르세요.');
     return;
   }
+  const stillBusy = panes.filter((pane) => pane.chat && pane.busy);
+  if (stillBusy.length) {
+    toast(`${stillBusy.map((pane) => paneLabel(pane.id)).join(', ')} 칸이 아직 응답 중입니다. 끝난 뒤에 보내 주세요.`);
+    return;
+  }
   for (const pane of panes) {
+    if (pane.chat) {
+      pane.chat.addUser(text);
+      deck.sendChat({ paneId: pane.id, text }).catch((error) => {
+        pane.chat.handle({ type: 'turn', state: 'idle', error: error.message });
+        setPaneState(pane, { busy: false });
+      });
+      continue;
+    }
     // term.paste는 CLI가 켜 둔 bracketed paste 모드를 따라 여러 줄을 한 번에 넣어 준다.
     pane.term.paste(text);
     setTimeout(() => {

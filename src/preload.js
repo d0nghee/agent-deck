@@ -20,6 +20,15 @@ contextBridge.exposeInMainWorld('deck', {
   setPaneConversation: (args) => ipcRenderer.invoke('pane:setConversation', args),
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
 
+  setPaneView: (args) => ipcRenderer.invoke('pane:setView', args),
+  setPaneSandbox: (args) => ipcRenderer.invoke('pane:setSandbox', args),
+
+  openChat: (args) => ipcRenderer.invoke('chat:open', args),
+  sendChat: (args) => ipcRenderer.invoke('chat:send', args),
+  interruptChat: (paneId) => ipcRenderer.invoke('chat:interrupt', paneId),
+  answerPermission: (args) => ipcRenderer.invoke('chat:permission', args),
+  onChatEvent: (handler) => on('chat:event', handler),
+
   startPty: (args) => ipcRenderer.invoke('pty:start', args),
   writePty: (args) => ipcRenderer.send('pty:write', args),
   resizePty: (args) => ipcRenderer.send('pty:resize', args),

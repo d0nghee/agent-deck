@@ -71,8 +71,66 @@ function listAll(limit) {
   return items;
 }
 
+function findFile(id) {
+  const root = path.join(os.homedir(), '.claude', 'projects');
+  let projects;
+  try {
+    projects = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  } catch {
+    return null;
+  }
+  for (const project of projects) {
+    const file = path.join(root, project.name, `${id}.jsonl`);
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+
+// 예전 대화의 내용을 채팅 화면용 항목으로 돌려준다(최근 것 위주).
+//   { type: 'user' | 'assistant', text } 또는 { type: 'tool', id, name, input, output, isError }
+function transcript(id) {
+  const file = findFile(id);
+  if (!file) return [];
+  const { readTailText } = require('./util');
+  const items = [];
+  const tools = new Map();
+  for (const line of readTailText(file, 4 * 1024 * 1024).split('\n')) {
+    const record = parseJson(line);
+    if (!record || record.isSidechain || record.isMeta || !record.message) continue;
+    const content = record.message.content;
+    if (record.type === 'user') {
+      if (typeof content === 'string') {
+        if (content.trim() && !content.startsWith('<')) items.push({ type: 'user', text: content });
+        continue;
+      }
+      for (const block of Array.isArray(content) ? content : []) {
+        if (block.type === 'text' && block.text && !block.text.startsWith('<')) {
+          items.push({ type: 'user', text: block.text });
+        } else if (block.type === 'tool_result') {
+          const tool = tools.get(block.tool_use_id);
+          if (tool) {
+            tool.output = textOf(block.content) || (typeof block.content === 'string' ? block.content : '');
+            tool.isError = Boolean(block.is_error);
+          }
+        }
+      }
+    } else if (record.type === 'assistant') {
+      for (const block of Array.isArray(content) ? content : []) {
+        if (block.type === 'text' && block.text) items.push({ type: 'assistant', text: block.text });
+        else if (block.type === 'tool_use') {
+          const tool = { type: 'tool', id: block.id, name: block.name, input: block.input || {}, output: '', isError: false };
+          tools.set(block.id, tool);
+          items.push(tool);
+        }
+      }
+    }
+  }
+  return items;
+}
+
 module.exports = {
   label: 'Claude Code',
   listAll,
+  transcript,
   resume: (command, id) => `${command} --resume ${id}`,
 };

@@ -31,6 +31,21 @@ function readTailLines(file, maxBytes, size) {
   }
 }
 
+// 파일 끝에서 최대 maxBytes만 글자로 읽는다. 앞이 잘렸으면 첫 줄(불완전)은 버린다.
+function readTailText(file, maxBytes) {
+  const size = fs.statSync(file).size;
+  const start = Math.max(0, size - maxBytes);
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buffer = Buffer.alloc(size - start);
+    const length = fs.readSync(fd, buffer, 0, buffer.length, start);
+    const text = buffer.subarray(0, length).toString('utf8');
+    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function parseJson(line) {
   if (!line || line[0] !== '{') return null;
   try {
@@ -109,6 +124,7 @@ function newestFirst(files, max) {
 module.exports = {
   readHeadLines,
   readTailLines,
+  readTailText,
   parseJson,
   toTitle,
   textOf,
