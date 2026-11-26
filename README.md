@@ -11,6 +11,14 @@ npm install
 npm start
 ```
 
+### exe로 실행
+
+```powershell
+npm run pack
+```
+
+`release\AgentDeck-win32-x64\AgentDeck.exe`가 만들어집니다. 이 폴더째로 옮겨도 실행되며, 설정은 `npm start`로 띄울 때와 같은 곳(`%APPDATA%gent-deck`)을 씁니다. 코드를 고친 뒤에는 다시 묶어야 exe에 반영됩니다.
+
 ## 기능
 
 화면은 폴더가 아니라 에이전트를 기준으로 짜여 있습니다. 폴더는 대화와 칸마다 붙는 속성이라, 칸마다 다른 폴더를 쓸 수 있고 언제든 바꿀 수 있습니다.

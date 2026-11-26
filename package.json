@@ -5,9 +5,11 @@
   "main": "src/main.js",
   "private": true,
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "pack": "electron-packager . AgentDeck --platform=win32 --arch=x64 --out=release --overwrite --no-asar --ignore=^/\\.git --ignore=\\.DOCX$"
   },
   "devDependencies": {
+    "@electron/packager": "^18.4.4",
     "electron": "^41.7.1"
   },
   "dependencies": {
