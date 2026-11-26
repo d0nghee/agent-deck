@@ -1685,3 +1685,8 @@ body {
 #toast {
   white-space: pre-line;
 }
+
+/* 메뉴는 에이전트 관리 창 위에서도 보여야 한다. */
+#menu {
+  z-index: 40;
+}

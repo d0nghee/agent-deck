@@ -35,6 +35,7 @@ const DEFAULT_AGENTS = [
 ];
 const MAX_RECENT_FOLDERS = 8;
 const APP_ID = 'local.agent-deck'; // Windows가 이 앱의 창과 알림을 묶는 이름
+const ICON_PATH = path.join(__dirname, '..', 'assets', 'agent-deck.ico');
 
 // 설정 구조
 //   shell: 각 CLI를 띄우는 셸. PowerShell 프로필(fnm 등)이 PATH를 잡아 주도록 셸을 거쳐 실행한다.
@@ -551,6 +552,7 @@ function createWindow() {
     minHeight: 600,
     backgroundColor: '#14161a',
     title: 'Agent Deck',
+    icon: ICON_PATH,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -559,16 +561,14 @@ function createWindow() {
     },
   });
   // 앱 ID를 직접 정하면(알림에 필요) Windows는 "이 창을 다시 띄우는 방법"을 모르게 되어
-  // 작업 표시줄에 고정하는 메뉴를 숨긴다. exe로 실행할 때는 다시 띄울 명령을 알려 고정할 수 있게 한다.
-  if (app.isPackaged) {
-    win.setAppDetails({
-      appId: APP_ID,
-      appIconPath: process.execPath,
-      appIconIndex: 0,
-      relaunchCommand: `"${process.execPath}"`,
-      relaunchDisplayName: 'Agent Deck',
-    });
-  }
+  // 작업 표시줄에 고정하는 메뉴를 숨긴다. 다시 띄울 명령과 아이콘을 알려 고정할 수 있게 한다.
+  win.setAppDetails({
+    appId: APP_ID,
+    appIconPath: ICON_PATH,
+    appIconIndex: 0,
+    relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`,
+    relaunchDisplayName: 'Agent Deck',
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 

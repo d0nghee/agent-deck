@@ -920,6 +920,46 @@ function sendPrompt() {
 
 const PALETTE = ['#d98a5f', '#5fb6a8', '#6c9cff', '#c58af9', '#e5b567', '#e06c95', '#7fc66b'];
 
+// 자주 쓰는 CLI의 기본값. 에이전트를 추가할 때 고르면 각 칸이 채워진다.
+const PRESETS = [
+  {
+    label: 'Claude Code',
+    name: 'Claude',
+    command: 'claude',
+    color: '#d98a5f',
+    history: 'claude',
+    resumeCommand: 'claude --continue',
+    updatePackage: '@anthropic-ai/claude-code',
+  },
+  {
+    label: 'Codex',
+    name: 'Codex',
+    command: 'codex',
+    color: '#5fb6a8',
+    history: 'codex',
+    resumeCommand: 'codex resume --last',
+    updatePackage: '@openai/codex',
+  },
+  {
+    label: 'Gemini CLI',
+    name: 'Gemini',
+    command: 'gemini',
+    color: '#6c9cff',
+    history: 'gemini',
+    resumeCommand: 'gemini --resume latest',
+    updatePackage: '@google/gemini-cli',
+  },
+  {
+    label: 'Grok',
+    name: 'Grok',
+    command: 'grok',
+    color: '#c58af9',
+    history: '', // 대화 기록 형식이 공개되어 있지 않다
+    resumeCommand: 'grok --continue',
+    updatePackage: '', // 설치 방식에 따라 다르므로 비워 둔다
+  },
+];
+
 function agentRow(agent) {
   const row = el('div', 'agent-row');
   row.dataset.id = agent.id || '';
@@ -954,6 +994,14 @@ function agentRow(agent) {
   update.title = '앱을 켤 때 자동으로 업데이트할 npm 패키지 이름. 비우면 업데이트하지 않습니다.';
   update.value = agent.updatePackage || '';
   update.spellcheck = false;
+  history.addEventListener('change', () => {
+    const preset = PRESETS.find((item) => item.history && item.history === history.value);
+    if (!preset) return;
+    if (!name.value.trim()) name.value = preset.name;
+    if (!command.value.trim()) command.value = preset.command;
+    if (!resume.value.trim()) resume.value = preset.resumeCommand;
+    if (!update.value.trim()) update.value = preset.updatePackage;
+  });
   const remove = el('button', 'pane-close', '×');
   remove.title = '삭제';
   remove.addEventListener('click', () => row.remove());
@@ -1184,19 +1232,35 @@ async function init() {
     if (!e.target.closest('#menu')) closeMenu();
   });
 
-  $('#agents-add').addEventListener('click', () => {
-    const count = document.querySelectorAll('#agents-rows .agent-row').length;
-    const row = agentRow({
-      id: '',
-      name: '',
-      command: '',
-      color: PALETTE[count % PALETTE.length],
-      history: '',
-      resumeCommand: '',
-      updatePackage: '',
-    });
-    $('#agents-rows').append(row);
-    row.querySelector('input.name').focus();
+  // 에이전트 추가: CLI 종류를 고르면 실행 명령, 대화 기록, 이어 열기 명령, 업데이트 패키지가 채워진다.
+  $('#agents-add').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const addRow = (preset) => {
+      const count = document.querySelectorAll('#agents-rows .agent-row').length;
+      const row = agentRow({
+        id: '',
+        name: preset ? preset.name : '',
+        command: preset ? preset.command : '',
+        color: preset ? preset.color : PALETTE[count % PALETTE.length],
+        history: preset ? preset.history : '',
+        resumeCommand: preset ? preset.resumeCommand : '',
+        updatePackage: preset ? preset.updatePackage : '',
+      });
+      $('#agents-rows').append(row);
+      row.querySelector(preset ? 'input.command' : 'input.name').focus();
+    };
+    const taken = new Set(
+      [...document.querySelectorAll('#agents-rows input.command')].map((input) => input.value.trim().split(/\s+/)[0]),
+    );
+    showMenu($('#agents-add'), [
+      ...PRESETS.map((preset) => ({
+        label: preset.label,
+        sub: taken.has(preset.command) ? `${preset.command} · 이미 등록됨` : preset.command,
+        onClick: () => addRow(preset),
+      })),
+      null,
+      { label: '직접 입력', sub: '목록에 없는 CLI', onClick: () => addRow(null) },
+    ]);
   });
   $('#agents-cancel').addEventListener('click', closeAgentsModal);
   $('#auto-update').addEventListener('change', async (e) => {

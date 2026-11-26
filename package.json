@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "pack": "electron-packager . AgentDeck --platform=win32 --arch=x64 --out=release --overwrite --no-asar --ignore=^/\\.git --ignore=\\.DOCX$"
+    "pack": "electron-packager . AgentDeck --platform=win32 --arch=x64 --out=release --overwrite --no-asar --icon=assets/agent-deck.ico --ignore=^/\\.git --ignore=\\.DOCX$"
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",
