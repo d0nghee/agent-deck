@@ -28,6 +28,10 @@
             <span id="session-path"></span>
           </div>
           <div class="topbar-actions">
+            <div class="menu-anchor">
+              <button id="add-pane" class="btn ghost" title="이 세션에 터미널 칸 추가">+ 에이전트</button>
+              <div id="agent-menu" class="menu hidden"></div>
+            </div>
             <button id="open-folder" class="btn ghost" title="탐색기에서 폴더 열기">폴더 열기</button>
             <button id="toggle-git" class="btn ghost" title="Git 패널 열기/닫기">Git</button>
           </div>
@@ -36,24 +40,25 @@
         <section id="workspace">
           <div id="empty-state">
             <h2>프로젝트 폴더를 추가하세요</h2>
-            <p>폴더를 추가하면 그 폴더에서 Claude Code와 Codex가 나란히 실행됩니다.</p>
+            <p>폴더를 추가하면 그 폴더에서 에이전트 CLI들이 나란히 실행됩니다.</p>
             <button id="empty-add" class="btn primary">폴더 추가</button>
           </div>
           <div id="session-views"></div>
         </section>
 
         <footer id="composer">
-          <div class="targets" role="radiogroup" aria-label="보낼 대상">
-            <button class="target" data-target="claude" role="radio">Claude</button>
-            <button class="target" data-target="codex" role="radio">Codex</button>
-            <button class="target" data-target="both" role="radio">둘 다</button>
+          <div class="targets-row">
+            <span class="targets-label">보낼 대상</span>
+            <div id="targets" class="targets" role="group" aria-label="보낼 대상"></div>
           </div>
-          <textarea
-            id="prompt"
-            rows="2"
-            placeholder="프롬프트 입력 — Enter 전송, Shift+Enter 줄바꿈"
-          ></textarea>
-          <button id="send" class="btn primary">보내기</button>
+          <div class="composer-row">
+            <textarea
+              id="prompt"
+              rows="2"
+              placeholder="프롬프트 입력 — Enter 전송, Shift+Enter 줄바꿈"
+            ></textarea>
+            <button id="send" class="btn primary">보내기</button>
+          </div>
         </footer>
       </main>
 
@@ -71,12 +76,34 @@
         <div class="modal-head">
           <span id="diff-title"></span>
           <div class="modal-actions">
-            <button id="diff-ask-claude" class="btn ghost small">Claude에 리뷰 요청</button>
-            <button id="diff-ask-codex" class="btn ghost small">Codex에 리뷰 요청</button>
+            <button id="diff-ask" class="btn ghost small">리뷰 요청 작성</button>
             <button id="diff-close" class="btn ghost small">닫기</button>
           </div>
         </div>
         <pre id="diff-body"></pre>
+      </div>
+    </div>
+
+    <div id="agents-modal" class="modal hidden">
+      <div class="modal-card narrow">
+        <div class="modal-head">
+          <span>에이전트 관리</span>
+        </div>
+        <div class="agents-body">
+          <p class="agents-help">
+            터미널에서 실행할 CLI를 등록합니다. 명령을 비워 두면 빈 셸이 열립니다. 바꾼 명령은 해당 칸을
+            재시작하면 적용됩니다.
+          </p>
+          <div class="agents-head">
+            <span>색</span><span>이름</span><span>실행 명령</span><span></span>
+          </div>
+          <div id="agents-rows"></div>
+          <button id="agents-add" class="btn ghost small">+ 에이전트 추가</button>
+        </div>
+        <div class="modal-foot">
+          <button id="agents-cancel" class="btn ghost">취소</button>
+          <button id="agents-save" class="btn primary">저장</button>
+        </div>
       </div>
     </div>
 

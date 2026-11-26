@@ -15,6 +15,10 @@ contextBridge.exposeInMainWorld('deck', {
   removeSession: (sessionId) => ipcRenderer.invoke('session:remove', sessionId),
   setActive: (sessionId) => ipcRenderer.invoke('session:setActive', sessionId),
 
+  addPane: (args) => ipcRenderer.invoke('pane:add', args),
+  removePane: (args) => ipcRenderer.invoke('pane:remove', args),
+  saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
+
   startPty: (args) => ipcRenderer.invoke('pty:start', args),
   writePty: (args) => ipcRenderer.send('pty:write', args),
   resizePty: (args) => ipcRenderer.send('pty:resize', args),

@@ -6,35 +6,84 @@ const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const pty = require('@lydell/node-pty');
 
-const AGENTS = ['claude', 'codex'];
+const DEFAULT_AGENTS = [
+  { id: 'claude', name: 'Claude', command: 'claude', color: '#d98a5f' },
+  { id: 'codex', name: 'Codex', command: 'codex', color: '#5fb6a8' },
+];
 const DEFAULT_CONFIG = {
-  // 각 CLI를 띄우는 셸과 명령. PowerShell 프로필(fnm 등)이 PATH를 잡아 주도록 셸을 거쳐 실행한다.
+  // 각 CLI는 셸을 거쳐 실행한다. PowerShell 프로필(fnm 등)이 PATH를 잡아 주기 때문이다.
   shell: 'powershell.exe',
-  commands: { claude: 'claude', codex: 'codex' },
+  // 쓸 수 있는 에이전트 목록. command가 비어 있으면 빈 셸만 띄운다.
+  agents: DEFAULT_AGENTS,
   sessions: [],
   activeId: null,
 };
 
 let win = null;
 let config = null;
-const ptys = new Map(); // key: `${sessionId}:${agent}`
+const ptys = new Map(); // key: `${sessionId}:${paneId}`
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
 }
 
+function newId(prefix) {
+  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function cleanAgents(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const name = String(item.name ?? '').trim();
+    if (!name) continue;
+    let id = String(item.id ?? '').trim();
+    if (!id || seen.has(id)) id = newId('a');
+    seen.add(id);
+    const color = /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : '#8b93a1';
+    result.push({ id, name, command: String(item.command ?? '').trim(), color });
+  }
+  return result;
+}
+
+function defaultPanes(agents) {
+  return agents.slice(0, 2).map((agent) => ({ id: newId('p'), agentId: agent.id }));
+}
+
 function loadConfig() {
+  let raw;
   try {
-    const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
-    return {
-      ...DEFAULT_CONFIG,
-      ...raw,
-      commands: { ...DEFAULT_CONFIG.commands, ...(raw.commands || {}) },
-      sessions: Array.isArray(raw.sessions) ? raw.sessions : [],
-    };
+    raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
   } catch {
     return structuredClone(DEFAULT_CONFIG);
   }
+  let agents = cleanAgents(raw.agents);
+  if (!agents.length) {
+    // 예전 형식(commands: { claude, codex })에서 넘어오는 경우
+    agents = DEFAULT_AGENTS.map((agent) => ({
+      ...agent,
+      command: (raw.commands && raw.commands[agent.id]) || agent.command,
+    }));
+  }
+  const ids = new Set(agents.map((a) => a.id));
+  const sessions = (Array.isArray(raw.sessions) ? raw.sessions : [])
+    .filter((s) => s && typeof s.id === 'string' && typeof s.cwd === 'string')
+    .map((s) => ({
+      id: s.id,
+      name: s.name || path.basename(s.cwd) || s.cwd,
+      cwd: s.cwd,
+      panes: Array.isArray(s.panes)
+        ? s.panes.filter((p) => p && typeof p.id === 'string' && ids.has(p.agentId))
+        : defaultPanes(agents),
+    }));
+  return {
+    shell: typeof raw.shell === 'string' && raw.shell ? raw.shell : DEFAULT_CONFIG.shell,
+    agents,
+    sessions,
+    activeId: raw.activeId ?? null,
+  };
 }
 
 function saveConfig() {
@@ -59,16 +108,26 @@ function killPty(key) {
   }
 }
 
-function startPty({ sessionId, agent, cols, rows }) {
-  if (!AGENTS.includes(agent)) throw new Error(`알 수 없는 에이전트: ${agent}`);
+function killSessionPtys(sessionId) {
+  for (const key of [...ptys.keys()]) {
+    if (key.startsWith(`${sessionId}:`)) killPty(key);
+  }
+}
+
+function startPty({ sessionId, paneId, cols, rows }) {
   const session = config.sessions.find((s) => s.id === sessionId);
   if (!session) throw new Error('세션을 찾을 수 없습니다.');
+  const pane = session.panes.find((p) => p.id === paneId);
+  if (!pane) throw new Error('터미널 칸을 찾을 수 없습니다.');
+  const agent = config.agents.find((a) => a.id === pane.agentId);
+  if (!agent) throw new Error('이 칸의 에이전트가 목록에서 삭제되었습니다.');
   if (!fs.existsSync(session.cwd)) throw new Error(`폴더가 없습니다: ${session.cwd}`);
 
-  const key = `${sessionId}:${agent}`;
+  const key = `${sessionId}:${paneId}`;
   killPty(key);
 
-  const proc = pty.spawn(config.shell, ['-NoLogo', '-NoExit', '-Command', config.commands[agent]], {
+  const args = agent.command ? ['-NoLogo', '-NoExit', '-Command', agent.command] : ['-NoLogo'];
+  const proc = pty.spawn(config.shell, args, {
     name: 'xterm-256color',
     cols: Math.max(20, cols || 80),
     rows: Math.max(5, rows || 24),
@@ -79,12 +138,12 @@ function startPty({ sessionId, agent, cols, rows }) {
   ptys.set(key, entry);
 
   proc.onData((data) => {
-    if (ptys.get(key) === entry) send('pty:data', { sessionId, agent, data });
+    if (ptys.get(key) === entry) send('pty:data', { sessionId, paneId, data });
   });
   proc.onExit(({ exitCode }) => {
     if (ptys.get(key) === entry) {
       ptys.delete(key);
-      send('pty:exit', { sessionId, agent, exitCode });
+      send('pty:exit', { sessionId, paneId, exitCode });
     }
   });
   return true;
@@ -205,7 +264,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('session:remove', (_e, sessionId) => {
-    for (const agent of AGENTS) killPty(`${sessionId}:${agent}`);
+    killSessionPtys(sessionId);
     config.sessions = config.sessions.filter((s) => s.id !== sessionId);
     if (config.activeId === sessionId) config.activeId = config.sessions[0]?.id ?? null;
     saveConfig();
@@ -217,12 +276,46 @@ function registerIpc() {
     saveConfig();
   });
 
-  ipcMain.handle('pty:start', (_e, args) => startPty(args));
-  ipcMain.on('pty:write', (_e, { sessionId, agent, data }) => {
-    ptys.get(`${sessionId}:${agent}`)?.proc.write(data);
+  ipcMain.handle('pane:add', (_e, { sessionId, agentId }) => {
+    const session = config.sessions.find((s) => s.id === sessionId);
+    if (!session) throw new Error('세션을 찾을 수 없습니다.');
+    if (!config.agents.some((a) => a.id === agentId)) throw new Error('에이전트를 찾을 수 없습니다.');
+    session.panes.push({ id: newId('p'), agentId });
+    saveConfig();
+    return config;
   });
-  ipcMain.on('pty:resize', (_e, { sessionId, agent, cols, rows }) => {
-    const entry = ptys.get(`${sessionId}:${agent}`);
+
+  ipcMain.handle('pane:remove', (_e, { sessionId, paneId }) => {
+    const session = config.sessions.find((s) => s.id === sessionId);
+    if (!session) throw new Error('세션을 찾을 수 없습니다.');
+    killPty(`${sessionId}:${paneId}`);
+    session.panes = session.panes.filter((p) => p.id !== paneId);
+    saveConfig();
+    return config;
+  });
+
+  ipcMain.handle('agents:save', (_e, list) => {
+    const agents = cleanAgents(list);
+    if (!agents.length) throw new Error('에이전트가 하나 이상 있어야 합니다.');
+    const ids = new Set(agents.map((a) => a.id));
+    // 삭제된 에이전트를 쓰던 칸은 함께 닫는다.
+    for (const session of config.sessions) {
+      for (const pane of session.panes) {
+        if (!ids.has(pane.agentId)) killPty(`${session.id}:${pane.id}`);
+      }
+      session.panes = session.panes.filter((p) => ids.has(p.agentId));
+    }
+    config.agents = agents;
+    saveConfig();
+    return config;
+  });
+
+  ipcMain.handle('pty:start', (_e, args) => startPty(args));
+  ipcMain.on('pty:write', (_e, { sessionId, paneId, data }) => {
+    ptys.get(`${sessionId}:${paneId}`)?.proc.write(data);
+  });
+  ipcMain.on('pty:resize', (_e, { sessionId, paneId, cols, rows }) => {
+    const entry = ptys.get(`${sessionId}:${paneId}`);
     if (!entry || !(cols > 1) || !(rows > 1)) return;
     try {
       entry.proc.resize(cols, rows);
@@ -248,9 +341,10 @@ function addSession(cwd) {
     return { config, session: existing };
   }
   const session = {
-    id: `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    id: newId('s'),
     name: path.basename(cwd) || cwd,
     cwd,
+    panes: defaultPanes(config.agents),
   };
   config.sessions.push(session);
   config.activeId = session.id;
@@ -287,6 +381,7 @@ app.setAppUserModelId('local.agent-deck');
 
 app.whenReady().then(() => {
   config = loadConfig();
+  saveConfig(); // 예전 형식에서 옮겨 온 내용을 바로 저장해 칸 id를 고정한다
   registerIpc();
   createWindow();
 });
