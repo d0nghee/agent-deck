@@ -24,6 +24,8 @@ const state = {
   historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
   history: null, // 모든 폴더의 예전 대화 [{ kind, id, title, cwd, updatedAt }]. 아직 못 읽었으면 null
   expanded: new Set(), // 대화 목록을 모두 펼친 에이전트
+  showAutomated: new Set(), // '다른 도구가 실행한 대화'를 펼친 에이전트
+  subView: null, // 하위 에이전트 대화를 보여 주는 채팅 화면
   collapsed: new Set(JSON.parse(localStorage.getItem('collapsedAgents') || '[]')), // 목록을 접어 둔 에이전트
   gitOpen: false,
   gitSnapshot: '',
@@ -202,11 +204,8 @@ function createPane(paneId) {
   }
   const status = el('span', 'pane-state', '');
   const usageChip = el('button', 'pane-usage hidden');
-  usageChip.title = '사용량 자세히 보기';
-  usageChip.addEventListener('click', (e) => {
-    e.stopPropagation();
-    showUsage(paneId, usageChip);
-  });
+  usageChip.setAttribute('aria-label', '사용량');
+  attachUsageHover(usageChip, entry.agentId, paneId);
   const handoff = el('button', 'btn ghost small', '넘기기');
   handoff.title = isChat
     ? '마지막 답변(또는 드래그해 선택한 부분)을 다른 칸에 검토 요청으로 넘깁니다'
@@ -215,6 +214,8 @@ function createPane(paneId) {
   resume.title = '이 폴더의 가장 최근 대화를 이어서 엽니다';
   const restart = el('button', 'btn ghost small', '새로 시작');
   restart.title = '새 대화를 시작합니다';
+  const subButton = el('button', 'btn ghost small hidden', '하위 에이전트');
+  subButton.title = '이 대화가 띄운 하위 에이전트의 대화를 봅니다';
   const viewToggle = el('button', 'btn ghost small', isChat ? '터미널' : '채팅');
   viewToggle.title = isChat
     ? '같은 대화를 CLI 터미널 화면으로 엽니다 (슬래시 명령 등 터미널 전용 기능이 필요할 때)'
@@ -225,7 +226,7 @@ function createPane(paneId) {
   const titleBox = el('div', 'pane-title');
   titleBox.append(name, folder, sandbox, usageChip, status);
   const actions = el('div', 'pane-actions');
-  actions.append(handoff, resume, restart, viewToggle, close);
+  actions.append(subButton, handoff, resume, restart, viewToggle, close);
   head.append(titleBox, actions);
 
   const pane = {
@@ -236,6 +237,8 @@ function createPane(paneId) {
     folder,
     sandbox,
     viewToggle,
+    subButton,
+    subs: [], // 이 대화가 띄운 하위 에이전트
     usageChip,
     status,
     resumeButton: resume,
@@ -258,6 +261,7 @@ function createPane(paneId) {
     pane.chat = createChatView({
       onPermission: (requestId, allow) => deck.answerPermission({ requestId, allow }),
       onInterrupt: () => deck.interruptChat(paneId),
+      onOpenSubagent: (toolUseId) => openSubagentByTool(pane, toolUseId),
     });
     root.append(head, pane.chat.root);
   } else {
@@ -342,6 +346,17 @@ function createPane(paneId) {
     toast('입력창에 채웠습니다. 보낼 대상을 확인한 뒤 보내기를 누르세요.');
   });
 
+  subButton.addEventListener('click', (e) => {
+    e.stopPropagation();
+    showMenu(
+      subButton,
+      [...pane.subs].reverse().map((sub) => ({
+        label: sub.title,
+        sub: [sub.type, sub.finished ? relativeTime(sub.updatedAt) : '진행 중'].filter(Boolean).join(' · '),
+        onClick: () => openSubagent(pane, sub),
+      })),
+    );
+  });
   restart.addEventListener('click', () => startPane(pane));
   resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
 
@@ -505,6 +520,7 @@ async function startPane(pane, options = {}) {
   try {
     if (pane.chat) {
       pane.chat.load(await deck.openChat({ paneId: pane.id, resumeId: resumeId || null }));
+      refreshSubs(pane);
     } else {
       pane.term.reset();
       await deck.startPty({
@@ -574,14 +590,94 @@ async function openPane(agentId, cwd, resumeId) {
   renderTargets();
 }
 
+// ---------- 하위 에이전트와 자동 실행 대화 ----------
+
+// 프로그램이 실행한 대화 중 이 앱이 시작하지 않은 것: 다른 도구(다른 에이전트의 작업 흐름 등)가 띄운 대화다.
+function isAutomated(item) {
+  return Boolean(item.automated) && !state.config.ownConversations.includes(item.id);
+}
+
+// 다른 Claude 대화의 임시 작업 폴더에서 실행된 대화는 그 대화가 부모다(폴더 경로에 부모 대화 ID가 들어 있다).
+function parentOf(item) {
+  const match = /[\\/]Temp[\\/]claude[\\/][^\\/]+[\\/]([0-9a-f]{8}-[0-9a-f-]{27})(?:[\\/]|$)/i.exec(item.cwd || '');
+  return match ? match[1] : '';
+}
+
+async function refreshSubs(pane) {
+  const entry = entryOf(pane.id);
+  const kind = entry ? agentOf(entry.agentId).history : '';
+  let list = [];
+  if (pane.chat && entry && entry.conversationId && kind) {
+    const id = entry.conversationId;
+    try {
+      list = await deck.subagents({ kind, id });
+    } catch {
+      list = [];
+    }
+    // 이 대화가 다른 CLI에게 시킨 작업도 함께 보여 준다.
+    for (const item of state.history || []) {
+      if (isAutomated(item) && parentOf(item) === id) {
+        list.push({
+          ref: item.id,
+          title: item.title,
+          type: `${kindLabel(item.kind)} 실행`,
+          finished: Date.now() - item.updatedAt > 60 * 1000,
+          toolUseId: '',
+          updatedAt: item.updatedAt,
+          external: { kind: item.kind, id: item.id },
+        });
+      }
+    }
+    if (entryOf(pane.id) !== entry || entry.conversationId !== id) return; // 그 사이 대화가 바뀜
+    list.sort((a, b) => a.updatedAt - b.updatedAt);
+  }
+  pane.subs = list;
+  pane.subButton.textContent = `하위 에이전트 ${list.length}`;
+  pane.subButton.classList.toggle('hidden', !list.length);
+}
+
+async function openSubagent(pane, sub) {
+  const entry = entryOf(pane.id);
+  if (!entry) return;
+  const agent = agentOf(entry.agentId);
+  let items = [];
+  try {
+    items = sub.external
+      ? await deck.transcript(sub.external)
+      : await deck.subTranscript({ kind: agent.history, id: entry.conversationId, ref: sub.ref });
+  } catch {
+    items = [];
+  }
+  if (!state.subView) {
+    state.subView = createChatView({ onPermission: () => {}, onInterrupt: () => {} });
+    $('#sub-body').append(state.subView.root);
+  }
+  const external = sub.external ? state.config.agents.find((a) => a.history === sub.external.kind) : null;
+  state.subView.setAgent(external ? external.name : sub.type || agent.name, external ? external.color : agent.color);
+  state.subView.load(items);
+  $('#sub-title').textContent = `하위 에이전트 · ${sub.title}`;
+  $('#sub-modal').classList.remove('hidden');
+}
+
+// 채팅의 '하위 에이전트' 도구 카드에서 "대화 보기"를 눌렀을 때
+async function openSubagentByTool(pane, toolUseId) {
+  let sub = pane.subs.find((item) => item.toolUseId === toolUseId);
+  if (!sub) {
+    await refreshSubs(pane);
+    sub = pane.subs.find((item) => item.toolUseId === toolUseId);
+  }
+  if (sub) openSubagent(pane, sub);
+  else toast('이 하위 에이전트의 기록을 찾지 못했습니다. 아직 시작 전이거나 기록이 남지 않은 실행입니다.');
+}
+
+function closeSubagent() {
+  $('#sub-modal').classList.add('hidden');
+}
+
 // ---------- 사용량 ----------
 
 function limitClass(percent) {
   return percent >= 90 ? 'danger' : percent >= 70 ? 'warn' : '';
-}
-
-function limitsText(limits) {
-  return (limits || []).map((limit) => `${limit.label} ${limit.usedPercent}%`).join(' · ');
 }
 
 function formatTokens(count) {
@@ -595,18 +691,122 @@ function formatReset(ms) {
   return `${date.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} ${date.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}에 초기화`;
 }
 
-// 칸 머리글의 작은 사용량 표시: 한도 사용률이 있으면 그것을, 없으면 대화 크기를 보여 준다.
+// 사용률을 고리 모양으로 그린다(채워진 만큼이 사용한 양).
+function usageRing(percent) {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const radius = 6.5;
+  const length = 2 * Math.PI * radius;
+  const span = el('span', `ring ${limitClass(clamped)}`);
+  span.innerHTML =
+    '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">' +
+    `<circle class="ring-track" cx="9" cy="9" r="${radius}" fill="none" stroke-width="2.5"/>` +
+    `<circle class="ring-fill" cx="9" cy="9" r="${radius}" fill="none" stroke-width="2.5" stroke-linecap="round" ` +
+    `stroke-dasharray="${((clamped / 100) * length).toFixed(2)} ${length.toFixed(2)}" transform="rotate(-90 9 9)"/>` +
+    '</svg>';
+  span.setAttribute('role', 'img');
+  span.setAttribute('aria-label', `${clamped}% 사용`);
+  return span;
+}
+
+// 그 칸(또는 에이전트)에서 보여 줄 사용량: 한도 사용률과 대화 크기
+function usageView(agentId, paneId) {
+  const usage = (paneId && state.usage.get(paneId)) || {};
+  const stored = state.agentLimits[agentId];
+  const limits = usage.limits && usage.limits.length ? usage.limits : stored ? stored.limits : [];
+  const contextPercent =
+    usage.contextTokens && usage.contextWindow ? Math.round((usage.contextTokens / usage.contextWindow) * 100) : null;
+  return { usage, limits, contextPercent, plan: usage.plan || (stored && stored.plan) || '' };
+}
+
+// 고리로 요약할 값: 한도 중 가장 많이 쓴 것, 한도 정보가 없으면 대화가 찬 정도
+function summaryPercent(view) {
+  if (view.limits.length) return Math.max(...view.limits.map((limit) => limit.usedPercent));
+  return view.contextPercent;
+}
+
+function usageBar(label, percent, note) {
+  const row = el('div', 'usage-row');
+  const head = el('div', 'usage-row-head');
+  head.append(el('span', 'usage-label', label), el('span', 'usage-value', `${percent}% 사용됨`));
+  const bar = el('div', `usage-bar ${limitClass(percent)}`);
+  const fill = el('div', 'usage-bar-fill');
+  fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+  bar.append(fill);
+  row.append(head, bar);
+  if (note) row.append(el('div', 'usage-note', note));
+  return row;
+}
+
+let usageHideTimer = 0;
+let usagePinned = false; // 눌러서 연 카드는 다른 곳을 누를 때까지 남긴다
+
+function hideUsage() {
+  clearTimeout(usageHideTimer);
+  usageHideTimer = 0;
+  usagePinned = false;
+  $('#usage-pop').classList.add('hidden');
+}
+
+// 사용량 상세 카드를 anchor 옆에 띄운다. 커서를 올렸을 때와 눌렀을 때 쓴다.
+function showUsage(agentId, paneId, anchor, pinned = false) {
+  clearTimeout(usageHideTimer);
+  usageHideTimer = 0;
+  usagePinned = pinned;
+  const agent = agentOf(agentId);
+  const view = usageView(agentId, paneId);
+  const pop = $('#usage-pop');
+  pop.replaceChildren();
+  const title = el('div', 'usage-title');
+  title.append(swatch(agent.color), el('span', '', `${agent.name} 사용량`));
+  pop.append(title);
+
+  for (const limit of view.limits) pop.append(usageBar(`${limit.label} 한도`, limit.usedPercent, formatReset(limit.resetsAt)));
+  if (!view.limits.length) {
+    pop.append(el('div', 'usage-note', '한도 사용률은 메시지를 한 번 보낸 뒤부터 표시됩니다.'));
+  }
+  if (view.contextPercent !== null) {
+    pop.append(
+      usageBar(
+        '이 대화의 크기',
+        view.contextPercent,
+        `${formatTokens(view.usage.contextTokens)} / ${formatTokens(view.usage.contextWindow)} 토큰 · 길어질수록 응답이 느려집니다`,
+      ),
+    );
+  }
+  const facts = [];
+  if (view.usage.outputTokens) facts.push(`마지막 응답 출력 ${formatTokens(view.usage.outputTokens)} 토큰`);
+  if (typeof view.usage.costUsd === 'number') facts.push(`이번 실행 누적 $${view.usage.costUsd.toFixed(2)} (API 요금 환산값)`);
+  const meta = [view.usage.model, view.plan].filter(Boolean).join(' · ');
+  if (meta) facts.push(meta);
+  for (const fact of facts) pop.append(el('div', 'usage-fact', fact));
+
+  pop.classList.remove('hidden');
+  const rect = anchor.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+  pop.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
+}
+
+// 커서를 올리면 카드가 뜨고, 벗어나면 잠시 뒤 사라진다(카드 위로 옮겨 가면 유지).
+function attachUsageHover(node, agentId, paneId) {
+  node.addEventListener('mouseenter', () => {
+    if (!usagePinned) showUsage(agentId, paneId, node);
+  });
+  node.addEventListener('click', (e) => {
+    e.stopPropagation();
+    showUsage(agentId, paneId, node, true);
+  });
+}
+
+// 칸 머리글의 사용량 고리
 function renderUsageChip(pane) {
   const entry = entryOf(pane.id);
-  const usage = state.usage.get(pane.id);
-  const stored = entry ? state.agentLimits[entry.agentId] : null;
-  const limits = usage && usage.limits && usage.limits.length ? usage.limits : stored ? stored.limits : [];
-  let text = limitsText(limits);
-  if (!text && usage && usage.contextTokens) text = `대화 ${formatTokens(usage.contextTokens)} 토큰`;
-  pane.usageChip.textContent = text;
-  pane.usageChip.classList.toggle('hidden', !text || !pane.chat);
-  const worst = Math.max(0, ...limits.map((limit) => limit.usedPercent));
-  pane.usageChip.className = `pane-usage ${text && pane.chat ? '' : 'hidden'} ${limitClass(worst)}`;
+  const percent = entry ? summaryPercent(usageView(entry.agentId, pane.id)) : null;
+  pane.usageChip.replaceChildren();
+  const visible = Boolean(pane.chat) && percent !== null && percent !== undefined;
+  pane.usageChip.classList.toggle('hidden', !visible);
+  if (visible) pane.usageChip.append(usageRing(percent));
 }
 
 function recordUsage(paneId, usage) {
@@ -620,32 +820,6 @@ function recordUsage(paneId, usage) {
   // 같은 에이전트의 다른 칸에도 새 한도 사용률을 반영한다.
   for (const pane of state.panes.values()) renderUsageChip(pane);
   renderAgents();
-}
-
-function showUsage(paneId, anchor) {
-  const entry = entryOf(paneId);
-  if (!entry) return;
-  const agent = agentOf(entry.agentId);
-  const usage = state.usage.get(paneId) || {};
-  const stored = state.agentLimits[entry.agentId];
-  const limits = usage.limits && usage.limits.length ? usage.limits : stored ? stored.limits : [];
-  const items = [];
-  for (const limit of limits) {
-    items.push({ label: `${limit.label} 한도  ${limit.usedPercent}% 사용`, sub: formatReset(limit.resetsAt) });
-  }
-  if (!limits.length) items.push({ label: '한도 사용률', sub: '아직 정보가 없습니다. 메시지를 한 번 보내면 표시됩니다.' });
-  if (usage.contextTokens) {
-    const percent = usage.contextWindow ? ` (${Math.round((usage.contextTokens / usage.contextWindow) * 100)}%)` : '';
-    const total = usage.contextWindow ? ` / ${formatTokens(usage.contextWindow)}` : '';
-    items.push({ label: `이 대화의 크기  ${formatTokens(usage.contextTokens)}${total} 토큰${percent}`, sub: '대화가 길어질수록 응답이 느려지고 사용량이 빨리 찹니다.' });
-  }
-  if (usage.outputTokens) items.push({ label: `마지막 응답  출력 ${formatTokens(usage.outputTokens)} 토큰` });
-  if (typeof usage.costUsd === 'number') {
-    items.push({ label: `이번 실행 누적  $${usage.costUsd.toFixed(2)}`, sub: 'API 요금으로 환산한 값입니다. 구독 요금제에서는 실제 청구액이 아닙니다.' });
-  }
-  const meta = [usage.model, usage.plan || (stored && stored.plan)].filter(Boolean).join(' · ');
-  if (meta) items.push({ label: agent.name, sub: meta });
-  showMenu(anchor, items);
 }
 
 // ---------- 첨부 이미지 ----------
@@ -768,7 +942,7 @@ function openComposerMenu(anchor) {
     if (chatCapable) {
       items.push({ label: pane.chat ? '터미널 화면으로 전환' : '채팅 화면으로 전환', onClick: () => pane.viewToggle.click() });
     }
-    if (pane.chat) items.push({ label: '사용량 보기', onClick: () => showUsage(entry.id, anchor) });
+    if (pane.chat) items.push({ label: '사용량 보기', onClick: () => showUsage(entry.agentId, entry.id, anchor, true) });
   }
   showMenu(anchor, items);
 }
@@ -817,7 +991,12 @@ deck.onChatEvent(({ paneId, event }) => {
   if (!pane || !pane.chat) return;
   if (event.type === 'session') {
     const entry = entryOf(paneId);
-    if (entry) entry.conversationId = event.id;
+    if (entry) {
+      if (!entry.conversationId && !state.config.ownConversations.includes(event.id)) {
+        state.config.ownConversations.push(event.id);
+      }
+      entry.conversationId = event.id;
+    }
     renderAgents();
     return;
   }
@@ -833,9 +1012,12 @@ deck.onChatEvent(({ paneId, event }) => {
       setPaneState(pane, { busy: false, attention: !document.hasFocus() });
       notifyAway(pane, event.error ? `응답이 중단되었습니다: ${event.error}` : '응답이 끝났습니다.');
       refreshHistory();
+      refreshSubs(pane);
     }
   } else if (event.type === 'permission') {
     notifyAway(pane, '작업을 허용할지 묻고 있습니다.');
+  } else if (event.type === 'tool' && /^(Task|Agent|spawn_agent)$/.test(event.name || '')) {
+    setTimeout(() => refreshSubs(pane), 2000); // 하위 에이전트가 기록을 만들 시간을 준다
   }
 });
 
@@ -915,11 +1097,10 @@ function renderAgents() {
     const label = el('span', 'agent-name', agent.name);
     if (collapsed && openCount) label.append(el('span', 'agent-count', `  열린 칸 ${openCount}`));
     const known = state.agentLimits[agent.id];
-    const usageText = known ? limitsText(known.limits) : '';
-    const usageNode = el('span', 'agent-usage', usageText);
-    if (known) {
-      usageNode.className = `agent-usage ${limitClass(Math.max(0, ...known.limits.map((limit) => limit.usedPercent)))}`;
-      usageNode.title = known.limits.map((limit) => `${limit.label} ${limit.usedPercent}% 사용 · ${formatReset(limit.resetsAt)}`).join('\n');
+    const usageNode = el('span', 'agent-usage');
+    if (known && known.limits.length) {
+      usageNode.append(usageRing(Math.max(...known.limits.map((limit) => limit.usedPercent))));
+      attachUsageHover(usageNode, agent.id, null);
     }
     head.append(el('span', 'agent-caret'), swatch(agent.color), label, usageNode, add);
     group.append(head);
@@ -944,7 +1125,9 @@ function renderAgents() {
     }
 
     if (agent.history) {
-      const items = (state.history || []).filter((item) => item.kind === agent.history);
+      const everything = (state.history || []).filter((item) => item.kind === agent.history);
+      const items = everything.filter((item) => !isAutomated(item));
+      const automated = everything.filter(isAutomated);
       const expanded = state.expanded.has(agent.id);
       const shown = expanded ? items : items.slice(0, HISTORY_COLLAPSED);
       for (const item of shown) {
@@ -971,6 +1154,32 @@ function renderAgents() {
       }
       if (!items.length) {
         group.append(el('div', 'h-note', state.history ? '대화 기록이 없습니다.' : '기록을 읽는 중…'));
+      }
+      // 다른 도구가 자동으로 실행한 대화(다른 에이전트의 작업 흐름이 띄운 것 등)는 따로 접어 둔다.
+      if (automated.length) {
+        const shown = state.showAutomated.has(agent.id);
+        const toggle = el('button', 'h-more h-group-toggle', `${shown ? '▾' : '▸'} 다른 도구가 실행한 대화 (${automated.length})`);
+        toggle.title = '사람이 연 대화가 아니라 다른 프로그램이 자동으로 실행한 대화입니다. 부모 대화를 알 수 있으면 그 대화의 "하위 에이전트"에서도 볼 수 있습니다.';
+        toggle.addEventListener('click', () => {
+          if (shown) state.showAutomated.delete(agent.id);
+          else state.showAutomated.add(agent.id);
+          renderAgents();
+        });
+        group.append(toggle);
+        if (shown) {
+          for (const item of automated) {
+            const row = historyRow({
+              color: agent.color,
+              title: item.title,
+              meta: `${baseName(item.cwd) || '폴더 알 수 없음'} · ${relativeTime(item.updatedAt)}`,
+              open: Boolean(openConversations.get(item.id)),
+              tooltip: `${item.title}\n${item.cwd || '폴더 알 수 없음'}\n자동 실행된 대화 · 클릭: 이어서 열기`,
+              onClick: (e) => openConversation(item, agent, e.ctrlKey),
+            });
+            row.classList.add('dim');
+            group.append(row);
+          }
+        }
       }
     } else if (!state.config.panes.some((entry) => entry.agentId === agent.id)) {
       group.append(el('div', 'h-note', '대화 목록을 읽을 수 없는 CLI입니다. ＋로 시작하세요.'));
@@ -1020,6 +1229,7 @@ async function refreshHistory() {
     state.history = items;
     adoptNewConversations();
     renderAgents();
+    for (const pane of state.panes.values()) if (pane.chat) refreshSubs(pane);
   } finally {
     historyBusy = false;
   }
@@ -1474,6 +1684,17 @@ async function init() {
 
   window.addEventListener('click', (e) => {
     if (!e.target.closest('#menu')) closeMenu();
+    if (!e.target.closest('#usage-pop')) hideUsage();
+  });
+  // 커서가 고리와 카드를 벗어나면 잠시 뒤 닫는다. 목록이 다시 그려져 고리가 바뀌어도 카드가 남지 않는다.
+  window.addEventListener('mousemove', (e) => {
+    if (usagePinned || $('#usage-pop').classList.contains('hidden')) return;
+    if (e.target.closest && e.target.closest('#usage-pop, .pane-usage, .agent-usage')) {
+      clearTimeout(usageHideTimer);
+      usageHideTimer = 0;
+    } else if (!usageHideTimer) {
+      usageHideTimer = setTimeout(hideUsage, 220);
+    }
   });
 
   // 에이전트 추가: CLI 종류를 고르면 실행 명령, 대화 기록, 이어 열기 명령, 업데이트 패키지가 채워진다.
@@ -1565,6 +1786,10 @@ async function init() {
     }
   });
 
+  $('#sub-close').addEventListener('click', closeSubagent);
+  $('#sub-modal').addEventListener('mousedown', (e) => {
+    if (e.target === $('#sub-modal')) closeSubagent();
+  });
   $('#diff-close').addEventListener('click', closeDiff);
   $('#diff-ask').addEventListener('click', () => {
     const diff = state.diff;
@@ -1576,7 +1801,8 @@ async function init() {
   });
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!$('#diff-modal').classList.contains('hidden')) closeDiff();
+    if (!$('#sub-modal').classList.contains('hidden')) closeSubagent();
+    else if (!$('#diff-modal').classList.contains('hidden')) closeDiff();
     else if (!$('#agents-modal').classList.contains('hidden')) closeAgentsModal();
     else closeMenu();
   });

@@ -151,7 +151,7 @@ function describeTool(name, input) {
   }
 }
 
-// handlers: { onPermission(requestId, allow), onInterrupt() }
+// handlers: { onPermission(requestId, allow), onInterrupt(), onOpenSubagent(toolUseId)(선택) }
 // eslint-disable-next-line no-unused-vars
 function createChatView(handlers) {
   const root = chatEl('div', 'chat');
@@ -314,7 +314,7 @@ function createChatView(handlers) {
       const body = chatEl('pre', 'tool-body hidden');
       const output = chatEl('pre', 'tool-output hidden');
       card.append(summary, body, output);
-      tool = { card, iconBox, title, detail, state, body, output };
+      tool = { card, iconBox, title, detail, state, body, output, link: null };
       tools.set(event.id, tool);
       append(card);
     }
@@ -326,6 +326,16 @@ function createChatView(handlers) {
       tool.detail.title = described.detail;
       tool.body.textContent = described.body;
       tool.body.classList.toggle('hidden', !described.body);
+      // 하위 에이전트를 띄운 도구에는 그 에이전트의 대화를 여는 버튼을 붙인다.
+      if (described.icon === 'agent' && handlers.onOpenSubagent && !tool.link) {
+        tool.link = chatEl('button', 'tool-link', '대화 보기');
+        tool.link.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          handlers.onOpenSubagent(event.id);
+        });
+        tool.state.before(tool.link);
+      }
     }
     if (event.output) {
       tool.output.textContent = clip(event.output, MAX_OUTPUT);

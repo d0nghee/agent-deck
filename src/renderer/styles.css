@@ -1824,3 +1824,162 @@ body {
 .menu-item.plain:hover {
   background: transparent;
 }
+
+/* ---------- 사용량: 고리와 상세 카드 ---------- */
+.ring {
+  display: inline-flex;
+  color: var(--accent);
+}
+
+.ring.warn {
+  color: var(--warn);
+}
+
+.ring.danger {
+  color: var(--del);
+}
+
+.ring-track {
+  stroke: rgba(255, 255, 255, 0.13);
+}
+
+.ring-fill {
+  stroke: currentColor;
+}
+
+.pane-usage {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  padding: 2px;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.pane-usage:hover,
+.agent-usage:hover {
+  background: var(--panel-2);
+}
+
+.agent-usage {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 50%;
+  cursor: default;
+}
+
+.usage-pop {
+  position: fixed;
+  z-index: 45;
+  width: 300px;
+  background: var(--panel-2);
+  border: 1px solid #3b424d;
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  font-size: 12.5px;
+}
+
+.usage-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.usage-row {
+  margin-bottom: 12px;
+}
+
+.usage-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.usage-value {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  color: var(--accent);
+}
+
+.usage-bar.warn {
+  color: var(--warn);
+}
+
+.usage-bar.danger {
+  color: var(--del);
+}
+
+.usage-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.usage-note {
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-top: 5px;
+}
+
+.usage-fact {
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-top: 4px;
+}
+
+/* ---------- 하위 에이전트 ---------- */
+.tool-link {
+  flex: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tool-link:hover {
+  border-color: var(--accent);
+}
+
+.sub-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.sub-body .chat {
+  flex: 1;
+}
+
+#sub-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.h-row.dim .h-title {
+  color: #a9b0bc;
+}
+
+.h-group-toggle {
+  display: block;
+  width: 100%;
+  text-align: left;
+}

@@ -45,6 +45,9 @@ contextBridge.exposeInMainWorld('deck', {
   pickPaths: (args) => ipcRenderer.invoke('file:pickPaths', args),
   initialUsage: () => ipcRenderer.invoke('usage:initial'),
 
+  subagents: (args) => ipcRenderer.invoke('history:subagents', args),
+  subTranscript: (args) => ipcRenderer.invoke('history:subTranscript', args),
+  transcript: (args) => ipcRenderer.invoke('history:transcript', args),
   historyKinds: () => ipcRenderer.invoke('history:kinds'),
   historyAll: () => ipcRenderer.invoke('history:all'),
 

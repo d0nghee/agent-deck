@@ -40,10 +40,23 @@ function readSession(file, stat) {
     if (!record) continue;
     const payload = record.payload || {};
     if (record.type === 'session_meta') {
-      // 하위 에이전트 스레드(source가 객체)는 대화 목록에서 뺀다.
-      // source가 'exec'인 것은 남긴다: 이 앱의 채팅 화면이 만든 대화가 여기에 해당한다.
-      if (typeof payload.source !== 'string') return null;
-      meta = { id: payload.id, cwd: payload.cwd };
+      if (typeof payload.source !== 'string') {
+        // source가 객체면 다른 대화가 띄운 하위 에이전트 스레드다. 목록에는 넣지 않고 부모와의 연결만 기억한다.
+        const spawn = (payload.source && payload.source.subagent && payload.source.subagent.thread_spawn) || {};
+        const parentId = payload.parent_thread_id || spawn.parent_thread_id || '';
+        if (typeof payload.id !== 'string' || !parentId) return null;
+        return {
+          sub: true,
+          id: payload.id,
+          parentId,
+          cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
+          title: toTitle(payload.agent_nickname || spawn.agent_nickname || '하위 에이전트'),
+          type: String(payload.agent_path || spawn.agent_path || ''),
+          updatedAt: stat.mtimeMs,
+        };
+      }
+      // source가 'exec'면 사람이 연 대화가 아니라 프로그램이 `codex exec`로 실행한 대화다.
+      meta = { id: payload.id, cwd: payload.cwd, automated: payload.source === 'exec' };
     } else if (record.type === 'event_msg') {
       if (payload.type === 'item_completed' && payload.item && payload.item.type === 'UserMessage') {
         fromEvent = textOf(payload.item.content).trim();
@@ -60,7 +73,7 @@ function readSession(file, stat) {
   if (!meta || typeof meta.id !== 'string' || typeof meta.cwd !== 'string') return null;
   const prompt = cleanPrompt(fromEvent || fromMessage);
   if (!prompt) return null;
-  return { id: meta.id, cwd: meta.cwd, title: toTitle(prompt), updatedAt: stat.mtimeMs };
+  return { id: meta.id, cwd: meta.cwd, title: toTitle(prompt), updatedAt: stat.mtimeMs, automated: meta.automated };
 }
 
 // 모든 폴더의 대화를 최근 순으로 limit개까지 돌려준다.
@@ -70,7 +83,7 @@ function listAll(limit) {
   const items = [];
   for (const file of newestFirst(files, limit * 6)) {
     const info = cached(file, (stat) => readSession(file, stat));
-    if (info) items.push(info);
+    if (info && !info.sub) items.push(info);
     if (items.length >= limit) break;
   }
   return items;
@@ -134,6 +147,32 @@ function transcript(id) {
   return items;
 }
 
+// 그 대화가 띄운 하위 에이전트 스레드 목록
+//   { ref(스레드 ID), title, type, model, finished, toolUseId, updatedAt }
+function subagents(id) {
+  const files = [];
+  walk(path.join(os.homedir(), '.codex', 'sessions'), files);
+  const list = [];
+  for (const file of files) {
+    const info = cached(file, (stat) => readSession(file, stat));
+    if (!info || !info.sub || info.parentId !== id) continue;
+    list.push({
+      ref: info.id,
+      title: info.title,
+      type: info.type,
+      model: '',
+      finished: Date.now() - info.updatedAt > 60 * 1000, // 끝났다는 표시가 따로 없어 최근 기록 여부로 본다
+      toolUseId: '',
+      updatedAt: info.updatedAt,
+    });
+  }
+  return list.sort((a, b) => a.updatedAt - b.updatedAt);
+}
+
+function subTranscript(_id, ref) {
+  return /^[0-9a-fA-F-]{8,80}$/.test(ref) ? transcript(ref) : [];
+}
+
 const LIMIT_LABELS = { 300: '5시간', 10080: '주간' };
 
 // 기록 파일 끝에서 가장 최근의 token_count 이벤트를 찾아 화면용 사용량으로 정리한다.
@@ -188,6 +227,8 @@ module.exports = {
   label: 'Codex',
   usage,
   latestLimits,
+  subagents,
+  subTranscript,
   listAll,
   transcript,
   resume: (command, id) => `${command} resume ${id}`,

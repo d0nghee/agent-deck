@@ -15,6 +15,7 @@ const encode = (dir) => dir.replace(/[^a-zA-Z0-9]/g, '-');
 function readSession(file, stat) {
   let firstPrompt = '';
   let title = '';
+  let entrypoint = ''; // 이 대화를 시작한 프로그램(claude-desktop, cli, sdk-cli 등)
   const folders = new Set(); // 기록에 나온 작업 폴더들(대화 도중 폴더가 바뀌기도 한다)
   const scan = (lines) => {
     for (const line of lines) {
@@ -26,6 +27,7 @@ function readSession(file, stat) {
       else if (record.type === 'ai-title' && record.aiTitle) title = title || record.aiTitle;
       else if (record.type === 'summary' && record.summary) title = title || record.summary;
       else if (!firstPrompt && record.type === 'user' && !record.isSidechain && !record.isMeta) {
+        if (!entrypoint && typeof record.entrypoint === 'string') entrypoint = record.entrypoint;
         const text = textOf(record.message && record.message.content).trim();
         if (text && !text.startsWith('<')) firstPrompt = text;
       }
@@ -38,7 +40,8 @@ function readSession(file, stat) {
   const project = path.basename(path.dirname(file)).toLowerCase();
   const all = [...folders];
   const cwd = all.find((dir) => encode(dir).toLowerCase() === project) || all[0] || '';
-  return { title: toTitle(title || firstPrompt), cwd, updatedAt: stat.mtimeMs };
+  // sdk-cli는 사람이 터미널에서 연 대화가 아니라 프로그램이 `claude -p`로 실행한 대화다.
+  return { title: toTitle(title || firstPrompt), cwd, updatedAt: stat.mtimeMs, automated: entrypoint === 'sdk-cli' };
 }
 
 // 모든 폴더의 대화를 최근 순으로 limit개까지 돌려준다.
@@ -86,17 +89,16 @@ function findFile(id) {
   return null;
 }
 
-// 예전 대화의 내용을 채팅 화면용 항목으로 돌려준다(최근 것 위주).
+// 기록 파일의 내용을 채팅 화면용 항목으로 바꾼다(최근 것 위주).
 //   { type: 'user' | 'assistant', text } 또는 { type: 'tool', id, name, input, output, isError }
-function transcript(id) {
-  const file = findFile(id);
-  if (!file) return [];
+// sidechain이 참이면 하위 에이전트 기록(isSidechain)을 읽는다.
+function parseTranscript(file, sidechain) {
   const { readTailText } = require('./util');
   const items = [];
   const tools = new Map();
   for (const line of readTailText(file, 4 * 1024 * 1024).split('\n')) {
     const record = parseJson(line);
-    if (!record || record.isSidechain || record.isMeta || !record.message) continue;
+    if (!record || Boolean(record.isSidechain) !== sidechain || record.isMeta || !record.message) continue;
     const content = record.message.content;
     if (record.type === 'user') {
       if (typeof content === 'string') {
@@ -128,9 +130,68 @@ function transcript(id) {
   return items;
 }
 
+function transcript(id) {
+  const file = findFile(id);
+  return file ? parseTranscript(file, false) : [];
+}
+
+// 하위 에이전트 기록은 <프로젝트>/<대화 ID>/subagents/agent-<ID>.jsonl 에, 설명은 옆의 .meta.json 에 있다.
+function subagentDir(id) {
+  const file = findFile(id);
+  return file ? path.join(path.dirname(file), id, 'subagents') : null;
+}
+
+// 그 대화가 띄운 하위 에이전트 목록
+//   { ref, title, type, model, finished, toolUseId, updatedAt }
+function subagents(id) {
+  const dir = subagentDir(id);
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const list = [];
+  for (const name of names) {
+    const match = /^agent-([\w-]+)\.jsonl$/.exec(name);
+    if (!match) continue;
+    let meta = {};
+    try {
+      meta = JSON.parse(fs.readFileSync(path.join(dir, `agent-${match[1]}.meta.json`), 'utf8'));
+    } catch {
+      // 설명 파일이 없는 경우
+    }
+    let updatedAt = 0;
+    try {
+      updatedAt = fs.statSync(path.join(dir, name)).mtimeMs;
+    } catch {
+      continue;
+    }
+    list.push({
+      ref: match[1],
+      title: toTitle(meta.description || meta.agentType || '하위 에이전트'),
+      type: String(meta.agentType || ''),
+      model: String(meta.model || ''),
+      finished: meta.finished !== false,
+      toolUseId: String(meta.toolUseId || ''),
+      updatedAt,
+    });
+  }
+  return list.sort((a, b) => a.updatedAt - b.updatedAt);
+}
+
+function subTranscript(id, ref) {
+  const dir = subagentDir(id);
+  if (!dir || !/^[\w-]+$/.test(ref)) return [];
+  const file = path.join(dir, `agent-${ref}.jsonl`);
+  return fs.existsSync(file) ? parseTranscript(file, true) : [];
+}
+
 module.exports = {
   label: 'Claude Code',
   listAll,
   transcript,
+  subagents,
+  subTranscript,
   resume: (command, id) => `${command} --resume ${id}`,
 };

@@ -198,6 +198,8 @@ function loadConfig() {
     // 앱을 켤 때 CLI 새 버전을 확인해 설치할지, 마지막으로 확인한 시각
     autoUpdate: raw.autoUpdate !== false,
     lastUpdateCheck: Number(raw.lastUpdateCheck) || 0,
+    // 이 앱이 직접 시작한 대화의 ID. 프로그램이 실행한 대화 중 '내 것'과 '다른 도구의 것'을 가르는 데 쓴다.
+    ownConversations: Array.isArray(raw.ownConversations) ? raw.ownConversations.filter(isResumeId).slice(-500) : [],
     // 화면 확대 비율(Ctrl +/-로 조절)
     zoom: clampZoom(raw.zoom),
   };
@@ -215,6 +217,11 @@ function rememberFolder(cwd) {
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function rememberOwnConversation(id) {
+  if (!isResumeId(id) || config.ownConversations.includes(id)) return;
+  config.ownConversations = [...config.ownConversations, id].slice(-500);
 }
 
 function findPane(paneId) {
@@ -597,6 +604,18 @@ function registerIpc() {
     return result;
   });
 
+  ipcMain.handle('history:subagents', (_e, { kind, id }) => (isResumeId(id) ? history.subagents(kind, id) : []));
+  ipcMain.handle('history:subTranscript', (_e, { kind, id, ref }) =>
+    isResumeId(id) && typeof ref === 'string' ? history.subTranscript(kind, id, ref) : [],
+  );
+  ipcMain.handle('history:transcript', (_e, { kind, id }) => {
+    try {
+      return isResumeId(id) && history.kinds[kind] ? history.kinds[kind].transcript(id) : [];
+    } catch {
+      return [];
+    }
+  });
+
   ipcMain.handle('history:kinds', () => history.labels());
   ipcMain.handle('history:all', () => {
     const used = new Set(config.agents.map((agent) => agent.history).filter(Boolean));
@@ -685,9 +704,14 @@ app.whenReady().then(() => {
       if (event.type === 'session') {
         // 새 대화의 ID가 정해지면 기록해 둔다(다음 실행 때 이어 열기 위해).
         const pane = config.panes.find((p) => p.id === paneId);
-        if (pane && pane.conversationId !== event.id && isResumeId(event.id)) {
-          pane.conversationId = event.id;
-          saveConfig();
+        if (pane && isResumeId(event.id)) {
+          const known = config.ownConversations.includes(event.id);
+          // 목록에서 골라 이어 연 대화가 아니라 이 앱에서 새로 시작한 대화만 '내 것'으로 기록한다.
+          if (!pane.conversationId) rememberOwnConversation(event.id);
+          if (pane.conversationId !== event.id || known !== config.ownConversations.includes(event.id)) {
+            pane.conversationId = event.id;
+            saveConfig();
+          }
         }
       }
       send('chat:event', { paneId, event });
