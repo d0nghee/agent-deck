@@ -394,6 +394,12 @@ async function gitDiff(cwd, file, untracked) {
 
 function registerIpc() {
   ipcMain.handle('config:get', () => config);
+  ipcMain.handle('app:info', () => ({
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    settingsFolder: app.getPath('userData'),
+  }));
+  ipcMain.handle('app:quit', () => app.quit());
 
   ipcMain.handle('folder:pick', async (_e, startPath) => {
     const picked = await dialog.showOpenDialog(win, {

@@ -148,6 +148,7 @@ function applyConfig(config) {
 
 function closeMenu() {
   $('#menu').classList.add('hidden');
+  for (const button of document.querySelectorAll('.menubar-item.open')) button.classList.remove('open');
 }
 
 // items: [{ label, sub, onClick }] 또는 구분선을 뜻하는 null. onClick이 없으면 정보만 보여 주는 줄이다.
@@ -162,8 +163,13 @@ function showMenu(anchor, items) {
     const button = el('button', `menu-item ${item.onClick ? '' : 'plain'}`);
     const text = el('div', 'menu-text');
     text.append(el('div', '', item.label));
-    if (item.sub) text.append(el('div', 'menu-sub', item.sub));
+    if (item.sub) {
+      const sub = el('div', 'menu-sub', item.sub);
+      sub.style.whiteSpace = 'pre-line';
+      text.append(sub);
+    }
     button.append(text);
+    if (item.key) button.append(el('span', 'menu-key', item.key));
     button.addEventListener('click', (e) => {
       if (!item.onClick) {
         e.stopPropagation(); // 정보 줄은 눌러도 메뉴를 닫지 않는다
@@ -594,6 +600,141 @@ async function openPane(agentId, cwd, resumeId) {
   renderTargets();
 }
 
+// ---------- 상단 메뉴바 ----------
+
+function toggleFocusedView() {
+  const pane = state.panes.get(state.focusedId);
+  if (pane && !pane.viewToggle.classList.contains('hidden')) pane.viewToggle.click();
+  else toast('선택한 칸이 화면 전환을 지원하지 않습니다.');
+}
+
+function showShortcuts() {
+  window.alert(
+    [
+      '단축키',
+      '',
+      'Enter            메시지 보내기',
+      'Shift + Enter    줄바꿈',
+      'Ctrl + V         입력창에 이미지 붙여넣기',
+      'Ctrl + B         대화 목록 접기/펼치기',
+      'Ctrl + Shift + G Git 패널 접기/펼치기',
+      'Ctrl + / Ctrl -  글자 크게 / 작게',
+      'Ctrl 0           글자 크기 원래대로',
+      'Esc              열린 창이나 메뉴 닫기',
+      '',
+      '대화 목록에서 Ctrl + 클릭하면 새 칸에서 엽니다.',
+    ].join('\n'),
+  );
+}
+
+function menuItems(name, anchor) {
+  const entry = entryOf(state.focusedId);
+  const pane = state.panes.get(state.focusedId);
+  if (name === 'file') {
+    return [
+      ...state.config.agents.map((agent) => ({
+        label: `새 대화 — ${agent.name}`,
+        sub: '폴더를 고르면 새 칸이 열립니다',
+        onClick: () => setTimeout(() => chooseFolder(anchor, (dir) => openPane(agent.id, dir)), 0),
+      })),
+      null,
+      { label: '이미지 첨부…', onClick: pickImages },
+      { label: '선택한 칸의 폴더 열기', onClick: () => entry && deck.openFolder(entry.cwd) },
+      ...(entry && pane ? [{ label: '선택한 칸 닫기', onClick: () => pane.root.querySelector('.pane-close').click() }] : []),
+      null,
+      { label: '끝내기', onClick: () => deck.quit() },
+    ];
+  }
+  if (name === 'view') {
+    const sideOpen = !$('#app').classList.contains('side-closed');
+    return [
+      { label: sideOpen ? '대화 목록 접기' : '대화 목록 펼치기', key: 'Ctrl+B', onClick: () => setSideOpen(!sideOpen) },
+      { label: state.gitOpen ? 'Git 패널 접기' : 'Git 패널 펼치기', key: 'Ctrl+Shift+G', onClick: () => setGitOpen(!state.gitOpen) },
+      null,
+      { label: '글자 크게', key: 'Ctrl +', onClick: () => deck.zoomStep(1) },
+      { label: '글자 작게', key: 'Ctrl -', onClick: () => deck.zoomStep(-1) },
+      { label: '글자 크기 원래대로', key: 'Ctrl 0', onClick: () => deck.zoomStep(0) },
+      null,
+      { label: pane && pane.chat ? '선택한 칸을 터미널 화면으로' : '선택한 칸을 채팅 화면으로', onClick: toggleFocusedView },
+    ];
+  }
+  if (name === 'agent') {
+    const auto = state.config.autoUpdate !== false;
+    return [
+      { label: '에이전트 관리…', sub: 'CLI 등록, 실행 명령, 대화 기록 방식', onClick: openAgentsModal },
+      null,
+      { label: 'CLI 업데이트 지금 확인', onClick: () => runUpdates(true) },
+      {
+        label: `앱을 켤 때 CLI 자동 업데이트: ${auto ? '켜짐' : '꺼짐'}`,
+        sub: '누르면 바뀝니다',
+        onClick: async () => {
+          const config = await deck.setAutoUpdate(!auto);
+          state.config.autoUpdate = config.autoUpdate;
+          toast(`CLI 자동 업데이트를 ${config.autoUpdate ? '켰습니다' : '껐습니다'}.`);
+        },
+      },
+    ];
+  }
+  if (name === 'usage') {
+    const items = [];
+    for (const agent of state.config.agents) {
+      const known = state.agentLimits[agent.id];
+      if (!agent.history) continue;
+      const summary = known
+        ? known.limits.map((limit) => `${limit.label} ${limit.usedPercent}% 사용 · ${formatReset(limit.resetsAt)}`).join('\n')
+        : '아직 정보가 없습니다';
+      items.push({
+        label: `${agent.name}`,
+        sub: `${summary}${known ? `\n${relativeTime(known.at)} 기준 · ${refreshNote(agent)}` : ''}`,
+      });
+    }
+    items.push(null);
+    items.push({
+      label: '모두 지금 확인',
+      sub: 'Claude에는 가장 작은 요청을 한 번 보냅니다',
+      onClick: async () => {
+        toast('사용량을 확인하고 있습니다…', 0);
+        await Promise.all(state.config.agents.filter((agent) => agent.history).map((agent) => fetchLimits(agent, true)));
+        toast('사용량을 갱신했습니다.');
+      },
+    });
+    return items;
+  }
+  return [
+    { label: '단축키', onClick: showShortcuts },
+    {
+      label: '설정 폴더 열기',
+      sub: 'config.json이 있는 폴더',
+      onClick: async () => deck.openFolder((await deck.appInfo()).settingsFolder),
+    },
+    {
+      label: '버전 정보',
+      onClick: async () => {
+        const info = await deck.appInfo();
+        window.alert(`Agent Deck ${info.version}\nElectron ${info.electron}\n\n설정 폴더\n${info.settingsFolder}`);
+      },
+    },
+  ];
+}
+
+function setupMenubar() {
+  for (const button of document.querySelectorAll('.menubar-item')) {
+    const open = () => {
+      for (const other of document.querySelectorAll('.menubar-item')) other.classList.toggle('open', other === button);
+      showMenu(button, menuItems(button.dataset.menu, button));
+    };
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (button.classList.contains('open') && !$('#menu').classList.contains('hidden')) closeMenu();
+      else open();
+    });
+    // 메뉴 하나가 열려 있을 때는 옆 메뉴로 커서만 옮겨도 바뀐다.
+    button.addEventListener('mouseenter', () => {
+      if (document.querySelector('.menubar-item.open') && !$('#menu').classList.contains('hidden')) open();
+    });
+  }
+}
+
 // ---------- 하위 에이전트와 자동 실행 대화 ----------
 
 // 프로그램이 실행한 대화 중 이 앱이 시작하지 않은 것: 다른 도구(다른 에이전트의 작업 흐름 등)가 띄운 대화다.
@@ -832,7 +973,9 @@ function showUsage(agentId, paneId, anchor, pinned = false) {
 
   const stored = state.agentLimits[agentId];
   const foot = el('div', 'usage-foot');
-  foot.append(el('span', 'usage-fact', stored && stored.at ? `${relativeTime(stored.at)} 기준` : ''));
+  foot.append(
+    el('span', 'usage-fact', [stored && stored.at ? `${relativeTime(stored.at)} 기준` : '', refreshNote(agent)].filter(Boolean).join(' · ')),
+  );
   if (agent.history === 'claude' || agent.history === 'codex') {
     const refresh = el('button', 'tool-link', '지금 확인');
     refresh.title =
@@ -879,7 +1022,11 @@ function renderUsageChip(pane) {
   if (visible) pane.usageChip.append(usageRing(percent));
 }
 
-const LIMITS_STALE_MS = 6 * 60 * 60 * 1000; // 이보다 오래된 Claude 사용률은 앱을 켤 때 새로 받아 온다
+// 한도 사용률을 새로 가져오는 주기.
+// Codex는 기록 파일을 읽기만 하면 되므로 자주 본다. Claude는 요청을 한 번 보내야 알 수 있어서 덜 자주 본다
+// (이 앱에서 Claude와 대화하는 동안에는 응답마다 값이 따라오므로 따로 요청하지 않는다).
+const CODEX_REFRESH_MS = 5 * 60 * 1000;
+const LIMITS_STALE_MS = 30 * 60 * 1000;
 const limitFetches = new Map(); // agentId -> 진행 중인 확인
 
 function storeAgentLimits(agentId, found) {
@@ -912,6 +1059,26 @@ function fetchLimits(agent, force) {
   })();
   limitFetches.set(agent.id, job);
   return job;
+}
+
+// 주기적으로 한도 사용률을 갱신한다. 한도가 초기화될 시각이 지났으면 바로 다시 확인한다.
+function refreshLimitsPeriodically() {
+  if (document.visibilityState !== 'visible') return; // 창을 보고 있지 않으면 요청을 아낀다
+  for (const agent of state.config.agents) {
+    if (agent.history === 'codex') {
+      fetchLimits(agent, false);
+    } else if (agent.history === 'claude' && agent.command) {
+      const known = state.agentLimits[agent.id];
+      const resetPassed = Boolean(known) && known.limits.some((limit) => limit.resetsAt && limit.resetsAt < Date.now());
+      fetchLimits(agent, resetPassed);
+    }
+  }
+}
+
+function refreshNote(agent) {
+  if (agent.history === 'codex') return '5분마다 갱신';
+  if (agent.history === 'claude') return '30분마다 갱신 · 대화 중에는 응답마다';
+  return '';
 }
 
 function recordUsage(paneId, usage) {
@@ -1785,6 +1952,7 @@ async function init() {
   state.config = await deck.getConfig();
   state.historyKinds = await deck.historyKinds();
 
+  setupMenubar();
   $('#manage-agents').addEventListener('click', openAgentsModal);
   $('#open-folder').addEventListener('click', () => {
     const entry = entryOf(state.focusedId);
@@ -1957,6 +2125,9 @@ async function init() {
   setInterval(() => {
     if (document.visibilityState === 'visible') refreshHistory();
   }, HISTORY_POLL_MS);
+  setInterval(refreshLimitsPeriodically, CODEX_REFRESH_MS);
+  // 창으로 돌아왔을 때도 한 번 확인한다(자리를 비운 사이 한도가 초기화됐을 수 있다).
+  document.addEventListener('visibilitychange', refreshLimitsPeriodically);
 }
 
 init();

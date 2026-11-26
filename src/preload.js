@@ -10,6 +10,8 @@ function on(channel, handler) {
 
 contextBridge.exposeInMainWorld('deck', {
   getConfig: () => ipcRenderer.invoke('config:get'),
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  quit: () => ipcRenderer.invoke('app:quit'),
 
   pickFolder: (startPath) => ipcRenderer.invoke('folder:pick', startPath),
   folderExists: (dir) => ipcRenderer.invoke('folder:exists', dir),
