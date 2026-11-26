@@ -2173,3 +2173,60 @@ body {
 .menu-item {
   justify-content: flex-start;
 }
+
+/* ---------- 작업 묶음 ---------- */
+.tool-group {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #191c21;
+  font-size: 13px;
+  overflow: hidden;
+}
+
+.tool-group:hover {
+  border-color: #3a414c;
+}
+
+.tool-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px 7px 9px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-group[open] > summary .tool-chevron {
+  transform: rotate(45deg);
+}
+
+.tool-group[data-status='error'] > summary .tool-state {
+  color: var(--del);
+}
+
+.tool-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  background: #14161a;
+}
+
+.tool-group-body .tool + .tool {
+  margin-top: 0;
+}
+
+.usage-section + .usage-section {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.usage-section .usage-row:last-child {
+  margin-bottom: 0;
+}

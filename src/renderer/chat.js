@@ -316,7 +316,7 @@ function createChatView(handlers) {
       card.append(summary, body, output);
       tool = { card, iconBox, title, detail, state, body, output, link: null };
       tools.set(event.id, tool);
-      append(card);
+      appendTool(card);
     }
     if (event.name !== undefined) {
       const described = describeTool(event.name, event.input);
@@ -343,6 +343,64 @@ function createChatView(handlers) {
     }
     tool.card.classList.toggle('empty', tool.body.classList.contains('hidden') && tool.output.classList.contains('hidden'));
     setToolStatus(tool, event.status || (event.isError ? 'error' : 'done'));
+    const group = tool.card.closest('.tool-group');
+    if (group) updateToolGroup(group);
+  }
+
+  // 연달아 나오는 작업 카드는 한 묶음으로 접어 둔다. 묶음을 누르면 안의 카드들이 펼쳐진다.
+  function appendTool(card) {
+    const body = turnBody();
+    const last = body.lastElementChild;
+    const stick = nearBottom();
+    if (last && last.classList.contains('tool-group')) {
+      last.querySelector('.tool-group-body').append(card);
+    } else if (last && last.classList.contains('tool')) {
+      const group = chatEl('details', 'tool-group');
+      const summary = chatEl('summary');
+      const iconBox = chatEl('span', 'tool-icon');
+      iconBox.append(icon('list'));
+      summary.append(
+        iconBox,
+        chatEl('span', 'tool-title group-title'),
+        chatEl('span', 'tool-detail group-detail'),
+        chatEl('span', 'tool-state group-state'),
+        chatEl('span', 'tool-chevron'),
+      );
+      const inner = chatEl('div', 'tool-group-body');
+      group.append(summary, inner);
+      last.replaceWith(group);
+      inner.append(last, card);
+    } else {
+      body.append(card);
+    }
+    if (stick) scrollToEnd();
+  }
+
+  // 묶음의 한 줄 요약: 작업 개수, 지금 실행 중인 작업(없으면 종류별 개수), 전체 상태
+  function updateToolGroup(group) {
+    const cards = [...group.querySelectorAll(':scope > .tool-group-body > .tool')];
+    const running = cards.find((card) => card.dataset.status === 'running');
+    const failed = cards.filter((card) => card.dataset.status === 'error').length;
+    group.querySelector('.group-title').textContent = `작업 ${cards.length}개`;
+    const detail = group.querySelector('.group-detail');
+    if (running) {
+      detail.textContent = [running.querySelector('.tool-title').textContent, running.querySelector('.tool-detail').textContent]
+        .filter(Boolean)
+        .join('  ');
+    } else {
+      const counts = new Map();
+      for (const card of cards) {
+        const title = card.querySelector('.tool-title').textContent;
+        counts.set(title, (counts.get(title) || 0) + 1);
+      }
+      detail.textContent = [...counts].map(([title, count]) => `${title} ${count}`).join(' · ');
+    }
+    const state = group.querySelector('.group-state');
+    state.replaceChildren();
+    if (running) state.append(chatEl('span', 'spinner'));
+    else if (failed) state.append(icon('cross'));
+    else state.append(icon('check'));
+    group.dataset.status = running ? 'running' : failed ? 'error' : 'done';
   }
 
   function addPermission(event) {
@@ -403,6 +461,7 @@ function createChatView(handlers) {
       for (const tool of tools.values()) {
         if (tool.card.dataset.status === 'running') setToolStatus(tool, 'done');
       }
+      for (const group of list.querySelectorAll('.tool-group')) updateToolGroup(group);
     }
   }
 

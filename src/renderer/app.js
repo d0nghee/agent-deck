@@ -190,7 +190,9 @@ function applyConfig(config) {
 
 function closeMenu() {
   $('#menu').classList.add('hidden');
-  for (const button of document.querySelectorAll('.menubar-item.open')) button.classList.remove('open');
+  for (const button of document.querySelectorAll('.menubar-item.open')) {
+    if (button.dataset.menu !== 'usage') button.classList.remove('open');
+  }
 }
 
 // items: [{ label, sub, onClick }] 또는 구분선을 뜻하는 null. onClick이 없으면 정보만 보여 주는 줄이다.
@@ -723,25 +725,6 @@ function menuItems(name, anchor) {
       }),
     ];
   }
-  if (name === 'usage') {
-    const items = [];
-    for (const agent of state.config.agents) {
-      const known = state.agentLimits[agent.id];
-      if (!agent.history) continue;
-      const summary = known ? known.limits.map((limit) => `${limit.label} ${limit.usedPercent}%`).join(' · ') : '정보 없음';
-      items.push({ label: `${agent.name} — ${summary}` });
-    }
-    items.push(null);
-    items.push({
-      label: '모두 지금 확인',
-      onClick: async () => {
-        toast('사용량을 확인하고 있습니다…', 0);
-        await Promise.all(state.config.agents.filter((agent) => agent.history).map((agent) => fetchLimits(agent, true)));
-        toast('사용량을 갱신했습니다.');
-      },
-    });
-    return items;
-  }
   return [
     { label: '단축키', onClick: showShortcuts },
     {
@@ -760,18 +743,27 @@ function menuItems(name, anchor) {
 
 function setupMenubar() {
   for (const button of document.querySelectorAll('.menubar-item')) {
+    const isUsage = button.dataset.menu === 'usage';
     const open = () => {
-      for (const other of document.querySelectorAll('.menubar-item')) other.classList.toggle('open', other === button);
-      showMenu(button, menuItems(button.dataset.menu, button));
+      closeMenu();
+      hideUsage();
+      button.classList.add('open');
+      if (isUsage) showUsageAll(button);
+      else showMenu(button, menuItems(button.dataset.menu, button));
     };
     button.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (button.classList.contains('open') && !$('#menu').classList.contains('hidden')) closeMenu();
-      else open();
+      if (button.classList.contains('open')) {
+        closeMenu();
+        hideUsage();
+      } else {
+        open();
+      }
     });
     // 메뉴 하나가 열려 있을 때는 옆 메뉴로 커서만 옮겨도 바뀐다.
     button.addEventListener('mouseenter', () => {
-      if (document.querySelector('.menubar-item.open') && !$('#menu').classList.contains('hidden')) open();
+      const current = document.querySelector('.menubar-item.open');
+      if (current && current !== button) open();
     });
   }
 }
@@ -977,6 +969,49 @@ function hideUsage() {
   usageHideTimer = 0;
   usagePinned = false;
   $('#usage-pop').classList.add('hidden');
+  const button = document.querySelector('.menubar-item[data-menu=usage]');
+  if (button) button.classList.remove('open');
+}
+
+// 메뉴바의 '사용량': 쓰고 있는 에이전트 전부의 한도 사용률을 막대로 한꺼번에 보여 준다.
+function showUsageAll(anchor) {
+  clearTimeout(usageHideTimer);
+  usageHideTimer = 0;
+  usagePinned = true;
+  const pop = $('#usage-pop');
+  pop.replaceChildren();
+  const agents = state.config.agents.filter((agent) => agent.history === 'claude' || agent.history === 'codex');
+  for (const agent of agents) {
+    const section = el('div', 'usage-section');
+    const title = el('div', 'usage-title');
+    title.append(swatch(agent.color), el('span', '', agent.name));
+    section.append(title);
+    const known = state.agentLimits[agent.id];
+    if (known && known.limits.length) {
+      for (const limit of known.limits) section.append(usageBar(`${limit.label} 한도`, limit.usedPercent, formatReset(limit.resetsAt)));
+    } else {
+      section.append(el('div', 'usage-note', limitFetches.has(agent.id) ? '확인하는 중…' : '정보 없음'));
+    }
+    pop.append(section);
+  }
+  if (!agents.length) pop.append(el('div', 'usage-note', '사용량을 볼 수 있는 에이전트가 없습니다.'));
+
+  const foot = el('div', 'usage-foot');
+  const refresh = el('button', 'tool-link', '지금 확인');
+  refresh.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    refresh.disabled = true;
+    refresh.textContent = '확인 중…';
+    await Promise.all(agents.map((agent) => fetchLimits(agent, true)));
+    if (!pop.classList.contains('hidden') && anchor.classList.contains('open')) showUsageAll(anchor);
+  });
+  foot.append(el('span', ''), refresh);
+  pop.append(foot);
+
+  pop.classList.remove('hidden');
+  const rect = anchor.getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${rect.bottom + 4}px`;
 }
 
 // 사용량 상세 카드를 anchor 옆에 띄운다. 커서를 올렸을 때와 눌렀을 때 쓴다.
