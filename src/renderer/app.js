@@ -24,6 +24,7 @@ const state = {
   historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
   history: null, // 모든 폴더의 예전 대화 [{ kind, id, title, cwd, updatedAt }]. 아직 못 읽었으면 null
   expanded: new Set(), // 대화 목록을 모두 펼친 에이전트
+  collapsed: new Set(JSON.parse(localStorage.getItem('collapsedAgents') || '[]')), // 목록을 접어 둔 에이전트
   gitOpen: false,
   gitSnapshot: '',
   diff: null, // { cwd, file }
@@ -386,6 +387,7 @@ function syncPanes() {
     pane.name.style.color = agent.color;
     pane.folder.textContent = baseName(entry.cwd) || entry.cwd;
     pane.folder.title = `${entry.cwd}\n클릭하면 이 칸의 작업 폴더를 바꿉니다`;
+    if (pane.chat) pane.chat.setAgent(agent.name, agent.color);
     const chatCapable = Boolean(agent.command) && CHAT_KINDS.includes(agent.history);
     pane.resumeButton.classList.toggle('hidden', pane.chat ? !agent.history : !agent.resumeCommand);
     pane.viewToggle.classList.toggle('hidden', !chatCapable);
@@ -646,16 +648,31 @@ function renderAgents() {
   }
 
   for (const agent of state.config.agents) {
-    const group = el('div', 'agent-group');
+    const collapsed = state.collapsed.has(agent.id);
+    const group = el('div', `agent-group ${collapsed ? 'collapsed' : ''}`);
     const head = el('div', 'agent-head');
+    head.title = collapsed ? '클릭하면 대화 목록을 펼칩니다' : '클릭하면 대화 목록을 접습니다';
+    head.addEventListener('click', () => {
+      if (collapsed) state.collapsed.delete(agent.id);
+      else state.collapsed.add(agent.id);
+      localStorage.setItem('collapsedAgents', JSON.stringify([...state.collapsed]));
+      renderAgents();
+    });
     const add = el('button', 'agent-add', '＋');
     add.title = `${agent.name} 새 대화 (폴더를 고릅니다)`;
     add.addEventListener('click', (e) => {
       e.stopPropagation();
       chooseFolder(add, (dir) => openPane(agent.id, dir));
     });
-    head.append(swatch(agent.color), el('span', 'agent-name', agent.name), add);
+    const openCount = state.config.panes.filter((entry) => entry.agentId === agent.id).length;
+    const label = el('span', 'agent-name', agent.name);
+    if (collapsed && openCount) label.append(el('span', 'agent-count', `  열린 칸 ${openCount}`));
+    head.append(el('span', 'agent-caret'), swatch(agent.color), label, add);
     group.append(head);
+    if (collapsed) {
+      list.append(group);
+      continue;
+    }
 
     // 아직 기록에 잡히지 않은 열린 칸(막 시작한 새 대화 등)
     for (const entry of state.config.panes) {
@@ -1056,6 +1073,12 @@ async function refreshGit() {
   renderGit(info, entry);
 }
 
+function setSideOpen(open) {
+  $('#app').classList.toggle('side-closed', !open);
+  $('#toggle-side').classList.toggle('active', open);
+  localStorage.setItem('sideOpen', open ? '1' : '0');
+}
+
 function setGitOpen(open) {
   state.gitOpen = open;
   $('#app').classList.toggle('git-open', open);
@@ -1102,6 +1125,21 @@ async function init() {
     if (entry) deck.openFolder(entry.cwd);
   });
   $('#toggle-git').addEventListener('click', () => setGitOpen(!state.gitOpen));
+  $('#git-close').addEventListener('click', () => setGitOpen(false));
+  $('#toggle-side').addEventListener('click', () => setSideOpen($('#app').classList.contains('side-closed')));
+  setSideOpen(localStorage.getItem('sideOpen') !== '0');
+  window.addEventListener('keydown', (e) => {
+    // Ctrl+B: 왼쪽 목록, Ctrl+Shift+G: Git 패널
+    // 터미널 칸 안에서는 CLI가 이 키들을 쓰므로 건드리지 않는다.
+    if (!e.ctrlKey || e.altKey || (e.target.closest && e.target.closest('.pane-term'))) return;
+    if (!e.shiftKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      setSideOpen($('#app').classList.contains('side-closed'));
+    } else if (e.shiftKey && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      setGitOpen(!state.gitOpen);
+    }
+  });
   $('#git-refresh').addEventListener('click', () => {
     state.gitSnapshot = '';
     refreshGit();

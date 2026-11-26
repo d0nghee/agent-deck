@@ -1,9 +1,34 @@
-/* global marked, DOMPurify */
+/* global marked, DOMPurify, hljs, deck */
 'use strict';
 
 // 채팅 화면: 드라이버 이벤트를 말풍선, 마크다운 답변, 접히는 도구 카드, 허용/거부 버튼으로 그린다.
 
 const MAX_OUTPUT = 6000;
+
+// 도구 종류별 아이콘(16px 선 아이콘). 앱에 고정된 문자열이라 innerHTML로 넣어도 안전하다.
+const ICONS = {
+  terminal: '<path d="M3 4.5 6.5 8 3 11.5"/><path d="M8.5 11.5H13"/>',
+  file: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>',
+  edit: '<path d="M3 13l.6-2.8L10.9 3a1.2 1.2 0 0 1 1.7 0l.4.4a1.2 1.2 0 0 1 0 1.7L5.8 12.4z"/><path d="M9.8 4.2l2 2"/>',
+  search: '<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>',
+  globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11"/><path d="M8 2.5c2 2 2 9 0 11c-2-2-2-9 0-11z"/>',
+  agent: '<circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.6-2.6 2.6-4 5-4s4.4 1.4 5 4"/>',
+  list: '<path d="M6 4h7M6 8h7M6 12h7"/><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01"/>',
+  code: '<path d="M5.5 4.5 2 8l3.5 3.5"/><path d="M10.5 4.5 14 8l-3.5 3.5"/>',
+  tool: '<path d="M10.5 2.5a3 3 0 0 0-2.8 4L2.5 11.7v1.8h1.8l5.2-5.2a3 3 0 0 0 4-2.8l-1.9 1.4-1.6-1.6z"/>',
+  shield: '<path d="M8 2l5 2v4c0 3-2.2 5-5 6c-2.8-1-5-3-5-6V4z"/>',
+  check: '<path d="M3.5 8.5l3 3 6-7"/>',
+  cross: '<path d="M4 4l8 8M12 4l-8 8"/>',
+};
+
+function icon(name) {
+  const span = document.createElement('span');
+  span.className = 'ico';
+  span.innerHTML =
+    '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" ' +
+    `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.tool}</svg>`;
+  return span;
+}
 
 function chatEl(tag, className, text) {
   const node = document.createElement(tag);
@@ -17,6 +42,36 @@ function renderMarkdown(text) {
   return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe'] });
 }
 
+// 마크다운을 그린 뒤 코드 블록에 언어 표시, 복사 버튼, 문법 강조를 입힌다.
+function fillMarkdown(node, text) {
+  node.innerHTML = renderMarkdown(text);
+  for (const pre of node.querySelectorAll('pre')) {
+    const code = pre.querySelector('code');
+    if (!code) continue;
+    const language = (code.className.match(/language-([\w+#.-]+)/) || [])[1] || '';
+    if (language && window.hljs && hljs.getLanguage(language)) {
+      try {
+        hljs.highlightElement(code);
+      } catch {
+        // 강조 실패는 무시하고 원문 그대로 둔다
+      }
+    }
+    const box = chatEl('div', 'code-box');
+    const bar = chatEl('div', 'code-bar');
+    const copy = chatEl('button', 'code-copy', '복사');
+    copy.addEventListener('click', () => {
+      deck.writeClipboard(code.textContent);
+      copy.textContent = '복사됨';
+      setTimeout(() => {
+        copy.textContent = '복사';
+      }, 1200);
+    });
+    bar.append(chatEl('span', 'code-lang', language || '코드'), copy);
+    pre.replaceWith(box);
+    box.append(bar, pre);
+  }
+}
+
 function clip(text, max) {
   const value = String(text ?? '');
   return value.length > max ? `${value.slice(0, max)}\n… (${value.length - max}자 생략)` : value;
@@ -27,7 +82,7 @@ function commandText(command) {
   return String(command ?? '');
 }
 
-// 도구 이름과 입력을 사람이 읽을 제목·요약·본문으로 바꾼다.
+// 도구 이름과 입력을 사람이 읽을 제목·요약·본문·아이콘으로 바꾼다.
 function describeTool(name, input) {
   const data = input && typeof input === 'object' ? input : {};
   const file = data.file_path || data.path || data.notebook_path || '';
@@ -38,16 +93,16 @@ function describeTool(name, input) {
     case 'exec_command':
     case 'local_shell_call':
     case 'PowerShell':
-      return { title: '명령 실행', detail: commandText(data.command || data.cmd), body: '' };
+      return { icon: 'terminal', title: '명령 실행', detail: commandText(data.command || data.cmd), body: '' };
     case 'exec':
     case 'js': {
       const code = String(data.input || data.code || '');
-      return { title: '코드 실행', detail: data.title || code.split('\n')[0], body: clip(code, 4000) };
+      return { icon: 'code', title: '코드 실행', detail: data.title || code.split('\n')[0], body: clip(code, 4000) };
     }
     case 'Read':
-      return { title: '파일 읽기', detail: file, body: '' };
+      return { icon: 'file', title: '파일 읽기', detail: file, body: '' };
     case 'Write':
-      return { title: '파일 쓰기', detail: file, body: clip(data.content, 3000) };
+      return { icon: 'edit', title: '파일 쓰기', detail: file, body: clip(data.content, 3000) };
     case 'Edit':
     case 'MultiEdit':
     case 'NotebookEdit': {
@@ -56,32 +111,42 @@ function describeTool(name, input) {
         .filter((edit) => edit && (edit.old_string !== undefined || edit.new_string !== undefined))
         .map((edit) => `- ${clip(edit.old_string, 1200)}\n+ ${clip(edit.new_string, 1200)}`)
         .join('\n\n');
-      return { title: '파일 수정', detail: file, body };
+      return { icon: 'edit', title: '파일 수정', detail: file, body };
     }
     case 'apply_patch':
-      return { title: '파일 수정', detail: '', body: clip(data.input || data.patch || '', 4000) };
+      return { icon: 'edit', title: '파일 수정', detail: '', body: clip(data.input || data.patch || '', 4000) };
     case 'file_change': {
       const changes = Array.isArray(data.changes) ? data.changes : [];
-      return { title: '파일 수정', detail: changes.map((c) => `${c.kind || ''} ${c.path || ''}`.trim()).join(', '), body: '' };
+      const detail = changes.map((c) => `${c.kind || ''} ${c.path || ''}`.trim()).join(', ');
+      return { icon: 'edit', title: '파일 수정', detail, body: '' };
     }
     case 'Glob':
     case 'Grep':
-      return { title: '검색', detail: [data.pattern, data.path].filter(Boolean).join('  in  '), body: '' };
+      return { icon: 'search', title: '검색', detail: [data.pattern, data.path].filter(Boolean).join('  in  '), body: '' };
     case 'WebFetch':
-      return { title: '웹 페이지 읽기', detail: data.url || '', body: '' };
+      return { icon: 'globe', title: '웹 페이지 읽기', detail: data.url || '', body: '' };
     case 'WebSearch':
     case 'web_search':
-      return { title: '웹 검색', detail: data.query || '', body: '' };
+      return { icon: 'globe', title: '웹 검색', detail: data.query || '', body: '' };
     case 'Task':
     case 'Agent':
-      return { title: '하위 에이전트', detail: data.description || '', body: clip(data.prompt, 2000) };
+    case 'spawn_agent':
+      return {
+        icon: 'agent',
+        title: '하위 에이전트',
+        detail: data.description || data.task_name || '',
+        body: clip(data.prompt || data.message, 2000),
+      };
     case 'TodoWrite':
     case 'todo_list':
     case 'update_plan':
-      return { title: '할 일 목록', detail: '', body: '' };
+      return { icon: 'list', title: '할 일 목록', detail: '', body: '' };
     default: {
       const json = Object.keys(data).length ? JSON.stringify(data, null, 2) : '';
-      return { title: name || '도구', detail: '', body: clip(json, 3000) };
+      // MCP 도구는 mcp__서버__도구 형태라, 도구 이름만 제목으로 쓰고 서버는 옆에 적는다.
+      const mcp = /^mcp__(.+?)__(.+)$/.exec(name || '');
+      if (mcp) return { icon: 'tool', title: mcp[2].replace(/_/g, ' '), detail: mcp[1], body: clip(json, 3000) };
+      return { icon: 'tool', title: name || '도구', detail: '', body: clip(json, 3000) };
     }
   }
 }
@@ -92,14 +157,18 @@ function createChatView(handlers) {
   const root = chatEl('div', 'chat');
   const list = chatEl('div', 'chat-list');
   const working = chatEl('div', 'chat-working hidden');
-  const stop = chatEl('button', 'btn ghost small', '중단');
+  const dots = chatEl('span', 'chat-dots');
+  dots.append(chatEl('i'), chatEl('i'), chatEl('i'));
+  const stop = chatEl('button', 'chat-stop', '중단');
   stop.addEventListener('click', () => handlers.onInterrupt());
-  working.append(chatEl('span', 'chat-dots'), chatEl('span', '', '응답 중…'), stop);
+  working.append(dots, chatEl('span', 'chat-working-text', '응답을 작성하고 있습니다'), stop);
   root.append(list, working);
 
-  const tools = new Map(); // 도구 ID -> { card, status, detail, body, output }
+  const tools = new Map(); // 도구 ID -> 카드 구성 요소
   const permissions = new Map(); // requestId -> 카드
+  let agentName = '';
   let streaming = null; // 스트리밍 중인 답변 { node, text }
+  let turn = null; // 에이전트가 답하고 있는 묶음(.turn-body). 내 메시지가 오면 끊는다.
   let lastAssistant = '';
   let renderQueued = false;
 
@@ -107,15 +176,8 @@ function createChatView(handlers) {
     return root.scrollHeight - root.scrollTop - root.clientHeight < 80;
   }
 
-  function append(node) {
-    const stick = nearBottom();
-    list.append(node);
-    if (stick) root.scrollTop = root.scrollHeight;
-  }
-
-  function showEmpty() {
-    if (list.children.length) return;
-    list.append(chatEl('div', 'chat-empty', '아래 입력창에 메시지를 쓰면 대화가 시작됩니다.'));
+  function scrollToEnd() {
+    root.scrollTop = root.scrollHeight;
   }
 
   function clearEmpty() {
@@ -123,19 +185,51 @@ function createChatView(handlers) {
     if (empty) empty.remove();
   }
 
+  function showEmpty() {
+    if (list.children.length) return;
+    const empty = chatEl('div', 'chat-empty');
+    empty.append(
+      chatEl('div', 'chat-empty-mark', (agentName || '?').slice(0, 1).toUpperCase()),
+      chatEl('div', 'chat-empty-title', `${agentName || '에이전트'}와 새 대화`),
+      chatEl('div', 'chat-empty-hint', '아래 입력창에 메시지를 쓰면 시작됩니다.'),
+    );
+    list.append(empty);
+  }
+
+  // 에이전트의 답(글, 도구 카드, 허용 질문)은 아바타가 붙은 한 묶음 안에 쌓는다.
+  function turnBody() {
+    if (turn) return turn;
+    clearEmpty();
+    const row = chatEl('div', 'turn');
+    const avatar = chatEl('div', 'avatar', (agentName || '?').slice(0, 1).toUpperCase());
+    const column = chatEl('div', 'turn-col');
+    const body = chatEl('div', 'turn-body');
+    column.append(chatEl('div', 'turn-name', agentName), body);
+    row.append(avatar, column);
+    list.append(row);
+    turn = body;
+    return turn;
+  }
+
+  function append(node) {
+    const stick = nearBottom();
+    turnBody().append(node);
+    if (stick) scrollToEnd();
+  }
+
   function addUser(text) {
     clearEmpty();
-    const row = chatEl('div', 'msg user');
+    turn = null;
+    streaming = null;
+    const row = chatEl('div', 'msg-user');
     row.append(chatEl('div', 'bubble', text));
-    append(row);
+    list.append(row);
+    scrollToEnd();
   }
 
   function assistantNode() {
-    clearEmpty();
-    const row = chatEl('div', 'msg assistant');
     const body = chatEl('div', 'md');
-    row.append(body);
-    append(row);
+    append(body);
     return body;
   }
 
@@ -143,9 +237,9 @@ function createChatView(handlers) {
     const stick = nearBottom();
     const body = streaming ? streaming.node : assistantNode();
     streaming = null;
-    body.innerHTML = renderMarkdown(text);
+    fillMarkdown(body, text);
     lastAssistant = text;
-    if (stick) root.scrollTop = root.scrollHeight;
+    if (stick) scrollToEnd();
   }
 
   function addDelta(text) {
@@ -158,36 +252,42 @@ function createChatView(handlers) {
       renderQueued = false;
       if (!streaming) return;
       const stick = nearBottom();
-      streaming.node.innerHTML = renderMarkdown(streaming.text);
-      if (stick) root.scrollTop = root.scrollHeight;
+      fillMarkdown(streaming.node, streaming.text);
+      if (stick) scrollToEnd();
     }, 60);
   }
 
   function setToolStatus(tool, status) {
     tool.card.dataset.status = status;
-    tool.status.textContent = status === 'running' ? '실행 중' : status === 'error' ? '실패' : '';
+    tool.state.replaceChildren();
+    if (status === 'running') tool.state.append(chatEl('span', 'spinner'));
+    else if (status === 'error') tool.state.append(icon('cross'));
+    else tool.state.append(icon('check'));
+    tool.state.title = status === 'running' ? '실행 중' : status === 'error' ? '실패' : '완료';
   }
 
   function upsertTool(event) {
-    clearEmpty();
     streaming = null; // 도구 실행 뒤의 글은 새 답변 덩어리로 시작한다
     let tool = tools.get(event.id);
     if (!tool) {
       const card = chatEl('details', 'tool');
       const summary = chatEl('summary');
+      const iconBox = chatEl('span', 'tool-icon');
       const title = chatEl('span', 'tool-title');
       const detail = chatEl('span', 'tool-detail');
-      const status = chatEl('span', 'tool-status');
-      summary.append(title, detail, status);
+      const state = chatEl('span', 'tool-state');
+      const chevron = chatEl('span', 'tool-chevron');
+      summary.append(iconBox, title, detail, state, chevron);
       const body = chatEl('pre', 'tool-body hidden');
       const output = chatEl('pre', 'tool-output hidden');
       card.append(summary, body, output);
-      tool = { card, title, detail, status, body, output };
+      tool = { card, iconBox, title, detail, state, body, output };
       tools.set(event.id, tool);
       append(card);
     }
     if (event.name !== undefined) {
       const described = describeTool(event.name, event.input);
+      tool.iconBox.replaceChildren(icon(described.icon));
       tool.title.textContent = described.title;
       tool.detail.textContent = described.detail;
       tool.detail.title = described.detail;
@@ -198,14 +298,16 @@ function createChatView(handlers) {
       tool.output.textContent = clip(event.output, MAX_OUTPUT);
       tool.output.classList.remove('hidden');
     }
+    tool.card.classList.toggle('empty', tool.body.classList.contains('hidden') && tool.output.classList.contains('hidden'));
     setToolStatus(tool, event.status || (event.isError ? 'error' : 'done'));
   }
 
   function addPermission(event) {
-    clearEmpty();
     const described = describeTool(event.toolName, event.input);
     const card = chatEl('div', 'perm');
-    card.append(chatEl('div', 'perm-title', `허용할까요? — ${described.title}`));
+    const head = chatEl('div', 'perm-head');
+    head.append(icon('shield'), chatEl('span', 'perm-title', `${described.title} — 허용할까요?`));
+    card.append(head);
     if (described.detail) card.append(chatEl('div', 'perm-detail', described.detail));
     if (described.body) card.append(chatEl('pre', 'perm-body', described.body));
     const actions = chatEl('div', 'perm-actions');
@@ -223,7 +325,7 @@ function createChatView(handlers) {
     card.append(actions);
     permissions.set(event.requestId, { card, actions });
     append(card);
-    root.scrollTop = root.scrollHeight;
+    scrollToEnd();
   }
 
   function closePermission(requestId) {
@@ -236,12 +338,15 @@ function createChatView(handlers) {
 
   function addNotice(text, isError) {
     clearEmpty();
-    append(chatEl('div', `notice ${isError ? 'error' : ''}`, text));
+    const stick = nearBottom();
+    list.append(chatEl('div', `notice ${isError ? 'error' : ''}`, text));
+    turn = null;
+    if (stick) scrollToEnd();
   }
 
   function setWorking(on) {
     working.classList.toggle('hidden', !on);
-    if (on) root.scrollTop = root.scrollHeight;
+    if (on) scrollToEnd();
     if (!on) {
       streaming = null;
       // 응답이 끝났는데 '실행 중'으로 남은 도구는 끝난 것으로 표시한다.
@@ -254,12 +359,20 @@ function createChatView(handlers) {
   return {
     root,
     addUser,
+    // 에이전트 이름과 색. 아바타와 강조 색에 쓴다.
+    setAgent(name, color) {
+      agentName = name;
+      root.style.setProperty('--agent', color);
+      for (const node of list.querySelectorAll('.turn-name')) node.textContent = name;
+      for (const node of list.querySelectorAll('.avatar')) node.textContent = name.slice(0, 1).toUpperCase();
+    },
     // 예전 대화 내용으로 화면을 채운다. items: [{ type: 'user' | 'assistant' | 'tool', ... }]
     load(items) {
       list.replaceChildren();
       tools.clear();
       permissions.clear();
       streaming = null;
+      turn = null;
       lastAssistant = '';
       setWorking(false);
       for (const item of items) {
@@ -269,7 +382,7 @@ function createChatView(handlers) {
         streaming = null;
       }
       showEmpty();
-      root.scrollTop = root.scrollHeight;
+      scrollToEnd();
     },
     handle(event) {
       if (event.type === 'delta') addDelta(event.text);
@@ -290,6 +403,5 @@ function createChatView(handlers) {
       if (!selection || selection.isCollapsed || !root.contains(selection.anchorNode)) return '';
       return selection.toString();
     },
-    hasPendingPermission: () => permissions.size > 0,
   };
 }

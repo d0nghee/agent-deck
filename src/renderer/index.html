@@ -8,6 +8,7 @@
     />
     <title>Agent Deck</title>
     <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+    <link rel="stylesheet" href="../../node_modules/@highlightjs/cdn-assets/styles/github-dark.min.css" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -22,13 +23,26 @@
 
       <main id="main">
         <header id="topbar">
-          <div id="focus-title">
-            <span id="focus-name">열린 칸 없음</span>
-            <span id="focus-path"></span>
+          <div class="topbar-left">
+            <button id="toggle-side" class="icon-btn" title="대화 목록 접기/펼치기" aria-label="대화 목록 접기/펼치기">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="10" rx="2" />
+                <path d="M6 3v10" />
+              </svg>
+            </button>
+            <div id="focus-title">
+              <span id="focus-name">열린 칸 없음</span>
+              <span id="focus-path"></span>
+            </div>
           </div>
           <div class="topbar-actions">
             <button id="open-folder" class="btn ghost" title="선택한 칸의 폴더를 탐색기에서 열기">폴더 열기</button>
-            <button id="toggle-git" class="btn ghost" title="Git 패널 열기/닫기">Git</button>
+            <button id="toggle-git" class="icon-btn" title="Git 패널 열기/닫기" aria-label="Git 패널 열기/닫기">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+                <rect x="2" y="3" width="12" height="10" rx="2" />
+                <path d="M10 3v10" />
+              </svg>
+            </button>
           </div>
         </header>
 
@@ -59,7 +73,14 @@
       <aside id="git-panel">
         <div class="git-head">
           <span>Git</span>
-          <button id="git-refresh" class="btn ghost small">새로고침</button>
+          <div class="git-head-actions">
+            <button id="git-refresh" class="btn ghost small">새로고침</button>
+            <button id="git-close" class="icon-btn" title="Git 패널 닫기" aria-label="Git 패널 닫기">
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
         </div>
         <div id="git-body"></div>
       </aside>
@@ -111,6 +132,7 @@
     <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="../../node_modules/marked/lib/marked.umd.js"></script>
     <script src="../../node_modules/dompurify/dist/purify.min.js"></script>
+    <script src="../../node_modules/@highlightjs/cdn-assets/highlight.min.js"></script>
     <script src="chat.js"></script>
     <script src="app.js"></script>
   </body>
