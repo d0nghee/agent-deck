@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <title>Agent Deck</title>
+    <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <div class="sidebar-head">
+          <span class="brand">Agent Deck</span>
+        </div>
+        <div class="sidebar-label">세션</div>
+        <ul id="session-list"></ul>
+        <button id="add-session" class="btn ghost wide">+ 폴더 추가</button>
+      </aside>
+
+      <main id="main">
+        <header id="topbar">
+          <div id="session-title">
+            <span id="session-name">세션 없음</span>
+            <span id="session-path"></span>
+          </div>
+          <div class="topbar-actions">
+            <button id="open-folder" class="btn ghost" title="탐색기에서 폴더 열기">폴더 열기</button>
+            <button id="toggle-git" class="btn ghost" title="Git 패널 열기/닫기">Git</button>
+          </div>
+        </header>
+
+        <section id="workspace">
+          <div id="empty-state">
+            <h2>프로젝트 폴더를 추가하세요</h2>
+            <p>폴더를 추가하면 그 폴더에서 Claude Code와 Codex가 나란히 실행됩니다.</p>
+            <button id="empty-add" class="btn primary">폴더 추가</button>
+          </div>
+          <div id="session-views"></div>
+        </section>
+
+        <footer id="composer">
+          <div class="targets" role="radiogroup" aria-label="보낼 대상">
+            <button class="target" data-target="claude" role="radio">Claude</button>
+            <button class="target" data-target="codex" role="radio">Codex</button>
+            <button class="target" data-target="both" role="radio">둘 다</button>
+          </div>
+          <textarea
+            id="prompt"
+            rows="2"
+            placeholder="프롬프트 입력 — Enter 전송, Shift+Enter 줄바꿈"
+          ></textarea>
+          <button id="send" class="btn primary">보내기</button>
+        </footer>
+      </main>
+
+      <aside id="git-panel">
+        <div class="git-head">
+          <span>Git</span>
+          <button id="git-refresh" class="btn ghost small">새로고침</button>
+        </div>
+        <div id="git-body"></div>
+      </aside>
+    </div>
+
+    <div id="diff-modal" class="modal hidden">
+      <div class="modal-card">
+        <div class="modal-head">
+          <span id="diff-title"></span>
+          <div class="modal-actions">
+            <button id="diff-ask-claude" class="btn ghost small">Claude에 리뷰 요청</button>
+            <button id="diff-ask-codex" class="btn ghost small">Codex에 리뷰 요청</button>
+            <button id="diff-close" class="btn ghost small">닫기</button>
+          </div>
+        </div>
+        <pre id="diff-body"></pre>
+      </div>
+    </div>
+
+    <div id="toast" class="hidden"></div>
+
+    <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+    <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
