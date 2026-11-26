@@ -25,6 +25,9 @@ contextBridge.exposeInMainWorld('deck', {
   onPtyData: (handler) => on('pty:data', handler),
   onPtyExit: (handler) => on('pty:exit', handler),
 
+  historyKinds: () => ipcRenderer.invoke('history:kinds'),
+  historyList: (cwd) => ipcRenderer.invoke('history:list', cwd),
+
   gitOverview: (cwd) => ipcRenderer.invoke('git:overview', cwd),
   gitDiff: (args) => ipcRenderer.invoke('git:diff', args),
 

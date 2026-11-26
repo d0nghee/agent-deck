@@ -19,6 +19,8 @@
         <div class="sidebar-label">세션</div>
         <ul id="session-list"></ul>
         <button id="add-session" class="btn ghost wide">+ 폴더 추가</button>
+        <div class="sidebar-label">대화 기록</div>
+        <ul id="history-list"></ul>
       </aside>
 
       <main id="main">
@@ -91,11 +93,13 @@
         </div>
         <div class="agents-body">
           <p class="agents-help">
-            터미널에서 실행할 CLI를 등록합니다. 명령을 비워 두면 빈 셸이 열립니다. 바꾼 명령은 해당 칸을
-            재시작하면 적용됩니다.
+            터미널에서 실행할 CLI를 등록합니다. 명령을 비워 두면 빈 셸이 열립니다. 바꾼 명령은 해당 칸을 새로
+            시작하면 적용됩니다. "대화 기록"을 고르면 왼쪽 목록에 그 CLI의 예전 대화가 나오고, "최근 이어 열기
+            명령"은 목록을 읽을 수 없는 CLI에서도 마지막 대화를 이어 열 때 씁니다.
           </p>
           <div class="agents-head">
-            <span>색</span><span>이름</span><span>실행 명령</span><span></span>
+            <span>색</span><span>이름</span><span>실행 명령</span><span>대화 기록</span
+            ><span>최근 이어 열기 명령</span><span></span>
           </div>
           <div id="agents-rows"></div>
           <button id="agents-add" class="btn ghost small">+ 에이전트 추가</button>

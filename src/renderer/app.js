@@ -3,6 +3,7 @@
 
 const IDLE_MS = 4000; // 출력이 이만큼 멈추면 "완료 또는 입력 대기"로 본다
 const GIT_POLL_MS = 5000;
+const HISTORY_POLL_MS = 15000;
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, className, text) => {
@@ -19,6 +20,9 @@ const state = {
   gitOpen: false,
   gitSnapshot: '',
   diffFile: null,
+  historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
+  history: [], // 현재 폴더의 예전 대화 [{ kind, id, title, updatedAt }]
+  historySnapshot: '',
 };
 
 // ---------- 공통 ----------
@@ -73,6 +77,7 @@ function applyConfig(config) {
   }
   renderSessions();
   renderTargets();
+  renderHistory();
 }
 
 // ---------- 세션 목록 ----------
@@ -138,12 +143,15 @@ function createPane(view, paneId) {
   const head = el('div', 'pane-head');
   const name = el('span', 'pane-name');
   const status = el('span', 'pane-state', '');
-  const handoff = el('button', 'btn ghost small', '선택 넘기기');
+  const handoff = el('button', 'btn ghost small', '넘기기');
   handoff.title = '터미널에서 드래그해 선택한 내용을 다른 칸에 검토 요청으로 넘깁니다 (선택이 안 되면 Shift+드래그)';
-  const restart = el('button', 'btn ghost small', '재시작');
+  const resume = el('button', 'btn ghost small', '이어 열기');
+  resume.title = '이 폴더의 가장 최근 대화를 이어서 엽니다';
+  const restart = el('button', 'btn ghost small', '새로 시작');
+  restart.title = 'CLI를 다시 실행해 새 대화를 시작합니다';
   const close = el('button', 'pane-close', '×');
   close.title = '이 칸 닫기';
-  head.append(name, status, handoff, restart, close);
+  head.append(name, status, handoff, resume, restart, close);
 
   // 여백은 바깥 상자에 두고, 터미널 크기는 여백 없는 안쪽 상자 기준으로 맞춘다.
   const termBox = el('div', 'pane-term');
@@ -170,6 +178,8 @@ function createPane(view, paneId) {
     status,
     term,
     fit,
+    resumeButton: resume,
+    conversationId: null, // 목록에서 골라 연 대화의 ID
     grow: 1,
     opened: false,
     started: false,
@@ -228,10 +238,12 @@ function createPane(view, paneId) {
     toast('입력창에 채웠습니다. 보낼 대상을 확인한 뒤 보내기를 누르세요.');
   });
 
-  restart.addEventListener('click', () => {
-    term.reset();
-    startPane(view, pane);
+  termHost.addEventListener('focusin', () => {
+    view.lastPaneId = paneId;
   });
+
+  restart.addEventListener('click', () => startPane(view, pane));
+  resume.addEventListener('click', () => startPane(view, pane, { resumeLatest: true }));
 
   close.addEventListener('click', async () => {
     const label = paneLabel(view.session, paneId);
@@ -313,7 +325,9 @@ function syncView(view, session) {
     if (previous) view.root.append(makeDivider(view, previous, pane));
     view.root.append(pane.root);
     pane.name.textContent = paneLabel(session, entry.id);
-    pane.name.style.color = agentOf(entry.agentId).color;
+    const agent = agentOf(entry.agentId);
+    pane.name.style.color = agent.color;
+    pane.resumeButton.classList.toggle('hidden', !agent.resumeCommand);
     if (!pane.opened) {
       pane.term.open(pane.termHost);
       pane.observer.observe(pane.termHost);
@@ -349,15 +363,22 @@ function settleView(view) {
   }
 }
 
-async function startPane(view, pane) {
+// options.resumeId: 그 대화를 이어 연다. options.resumeLatest: 최근 대화를 이어 연다. 없으면 새 대화.
+async function startPane(view, pane, options = {}) {
+  if (pane.opened) pane.term.reset();
   pane.started = true; // 중복 실행 방지. 실패하면 아래에서 되돌린다.
+  pane.conversationId = options.resumeId || null;
+  clearTimeout(pane.idleTimer);
   setPaneState(view, pane, { busy: false, attention: false });
+  renderHistory();
   try {
     await deck.startPty({
       sessionId: view.session.id,
       paneId: pane.id,
       cols: pane.term.cols,
       rows: pane.term.rows,
+      resumeId: options.resumeId,
+      resumeLatest: options.resumeLatest,
     });
   } catch (error) {
     pane.started = false;
@@ -379,6 +400,101 @@ function activate(sessionId) {
   renderTargets();
   state.gitSnapshot = '';
   refreshGit();
+  state.history = [];
+  state.historySnapshot = '';
+  renderHistory();
+  refreshHistory();
+}
+
+// ---------- 대화 기록 ----------
+
+function relativeTime(ms) {
+  const minutes = Math.round((Date.now() - ms) / 60000);
+  if (minutes < 1) return '방금';
+  if (minutes < 60) return `${minutes}분 전`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}시간 전`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}일 전`;
+  return new Date(ms).toLocaleDateString('ko-KR');
+}
+
+function kindLabel(kind) {
+  const found = state.historyKinds.find((k) => k.id === kind);
+  return found ? found.label : kind;
+}
+
+function renderHistory() {
+  const list = $('#history-list');
+  list.replaceChildren();
+  const view = activeView();
+  if (!view) return;
+  if (!state.history.length) {
+    list.append(el('li', 'plain', '이 폴더에서 나눈 대화가 없습니다.'));
+    return;
+  }
+  const openIds = new Set([...view.panes.values()].map((pane) => pane.conversationId).filter(Boolean));
+  for (const item of state.history) {
+    const agent = state.config.agents.find((a) => a.history === item.kind);
+    const li = el('li', openIds.has(item.id) ? 'open' : '');
+    li.title = `${item.title}\n${kindLabel(item.kind)} · 클릭하면 이 대화를 이어서 엽니다`;
+    const text = el('div', 'h-text');
+    text.append(
+      el('div', 'h-title', item.title),
+      el('div', 'h-meta', `${agent ? agent.name : kindLabel(item.kind)} · ${relativeTime(item.updatedAt)}`),
+    );
+    li.append(swatch(agent ? agent.color : '#8b93a1'), text);
+    li.addEventListener('click', () => openConversation(item));
+    list.append(li);
+  }
+}
+
+async function refreshHistory() {
+  const session = activeSession();
+  if (!session) return;
+  const requested = session.id;
+  const items = await deck.historyList(session.cwd);
+  if (requested !== state.activeId) return;
+  const snapshot = JSON.stringify(items);
+  if (snapshot === state.historySnapshot) return;
+  state.historySnapshot = snapshot;
+  state.history = items;
+  renderHistory();
+}
+
+// 목록에서 고른 대화를 연다: 같은 종류의 칸이 있으면 그 칸을 전환하고, 없으면 칸을 새로 만든다.
+async function openConversation(item) {
+  const view = activeView();
+  if (!view) return;
+  const agentIds = new Set(state.config.agents.filter((a) => a.history === item.kind).map((a) => a.id));
+  if (!agentIds.size) {
+    toast(`${kindLabel(item.kind)} 기록을 여는 에이전트가 없습니다. 에이전트 관리에서 설정하세요.`);
+    return;
+  }
+  const candidates = view.session.panes.filter((p) => agentIds.has(p.agentId)).map((p) => view.panes.get(p.id));
+
+  const already = candidates.find((pane) => pane.conversationId === item.id && pane.started);
+  if (already) {
+    already.term.focus();
+    return;
+  }
+
+  let pane = candidates.find((p) => p.id === view.lastPaneId) || candidates[0];
+  if (!pane) {
+    const before = new Set(view.session.panes.map((p) => p.id));
+    applyConfig(await deck.addPane({ sessionId: view.session.id, agentId: [...agentIds][0] }));
+    const added = view.session.panes.find((p) => !before.has(p.id));
+    pane = added && view.panes.get(added.id);
+    if (!pane) return;
+    pane.started = true; // 화면 정리 단계에서 새 대화로 먼저 실행되지 않게 한다
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    fitPane(view, pane);
+  } else if (pane.busy) {
+    const label = paneLabel(view.session, pane.id);
+    if (!window.confirm(`${label} 칸이 작업 중입니다. 중단하고 고른 대화로 전환할까요?`)) return;
+  }
+  await startPane(view, pane, { resumeId: item.id });
+  pane.term.focus();
 }
 
 // ---------- 작업 상태 ----------
@@ -563,10 +679,23 @@ function agentRow(agent) {
   command.placeholder = '예: gemini (비우면 빈 셸)';
   command.value = agent.command;
   command.spellcheck = false;
+  const history = el('select', 'history');
+  history.title = '왼쪽 "대화 기록" 목록에 이 CLI의 예전 대화를 보여 줄 방식';
+  for (const kind of [{ id: '', label: '없음' }, ...state.historyKinds]) {
+    const option = el('option', '', kind.label);
+    option.value = kind.id;
+    history.append(option);
+  }
+  history.value = agent.history || '';
+  const resume = el('input', 'cmd resume');
+  resume.type = 'text';
+  resume.placeholder = '예: grok --continue';
+  resume.value = agent.resumeCommand || '';
+  resume.spellcheck = false;
   const remove = el('button', 'pane-close', '×');
   remove.title = '삭제';
   remove.addEventListener('click', () => row.remove());
-  row.append(color, name, command, remove);
+  row.append(color, name, command, history, resume, remove);
   return row;
 }
 
@@ -585,7 +714,9 @@ async function saveAgents() {
     id: row.dataset.id,
     color: row.querySelector('input[type=color]').value,
     name: row.querySelector('input.name').value.trim(),
-    command: row.querySelector('input.cmd').value.trim(),
+    command: row.querySelector('input.cmd:not(.resume)').value.trim(),
+    history: row.querySelector('select.history').value,
+    resumeCommand: row.querySelector('input.resume').value.trim(),
   }));
   if (list.some((agent) => !agent.name)) {
     toast('이름이 비어 있는 에이전트가 있습니다.');
@@ -604,6 +735,8 @@ async function saveAgents() {
     if (!window.confirm(`${names}를 삭제하면 이 에이전트를 쓰는 칸이 모두 닫히고 CLI가 종료됩니다. 계속할까요?`)) return;
   }
   applyConfig(await deck.saveAgents(list));
+  state.historySnapshot = '';
+  refreshHistory();
   closeAgentsModal();
   toast('저장했습니다.');
 }
@@ -755,6 +888,7 @@ function closeDiff() {
 
 async function init() {
   state.config = await deck.getConfig();
+  state.historyKinds = await deck.historyKinds();
 
   $('#add-session').addEventListener('click', addSession);
   $('#empty-add').addEventListener('click', addSession);
@@ -779,7 +913,14 @@ async function init() {
 
   $('#agents-add').addEventListener('click', () => {
     const count = document.querySelectorAll('#agents-rows .agent-row').length;
-    const row = agentRow({ id: '', name: '', command: '', color: PALETTE[count % PALETTE.length] });
+    const row = agentRow({
+      id: '',
+      name: '',
+      command: '',
+      color: PALETTE[count % PALETTE.length],
+      history: '',
+      resumeCommand: '',
+    });
     $('#agents-rows').append(row);
     row.querySelector('input.name').focus();
   });
@@ -823,6 +964,9 @@ async function init() {
   setInterval(() => {
     if (document.visibilityState === 'visible') refreshGit();
   }, GIT_POLL_MS);
+  setInterval(() => {
+    if (document.visibilityState === 'visible') refreshHistory();
+  }, HISTORY_POLL_MS);
 }
 
 init();

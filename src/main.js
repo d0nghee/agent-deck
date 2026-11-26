@@ -5,10 +5,27 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const pty = require('@lydell/node-pty');
+const history = require('./history');
 
+// history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
+// resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
 const DEFAULT_AGENTS = [
-  { id: 'claude', name: 'Claude', command: 'claude', color: '#d98a5f' },
-  { id: 'codex', name: 'Codex', command: 'codex', color: '#5fb6a8' },
+  {
+    id: 'claude',
+    name: 'Claude',
+    command: 'claude',
+    color: '#d98a5f',
+    history: 'claude',
+    resumeCommand: 'claude --continue',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    command: 'codex',
+    color: '#5fb6a8',
+    history: 'codex',
+    resumeCommand: 'codex resume --last',
+  },
 ];
 const DEFAULT_CONFIG = {
   // 각 CLI는 셸을 거쳐 실행한다. PowerShell 프로필(fnm 등)이 PATH를 잡아 주기 때문이다.
@@ -43,7 +60,20 @@ function cleanAgents(list) {
     if (!id || seen.has(id)) id = newId('a');
     seen.add(id);
     const color = /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : '#8b93a1';
-    result.push({ id, name, command: String(item.command ?? '').trim(), color });
+    // 이 항목들이 없는 예전 설정은 기본 에이전트 값으로 채운다.
+    const preset = DEFAULT_AGENTS.find((agent) => agent.id === id);
+    const historyKind =
+      item.history === undefined ? (preset ? preset.history : '') : history.kinds[item.history] ? item.history : '';
+    const resumeCommand =
+      item.resumeCommand === undefined ? (preset ? preset.resumeCommand : '') : String(item.resumeCommand).trim();
+    result.push({
+      id,
+      name,
+      command: String(item.command ?? '').trim(),
+      color,
+      history: historyKind,
+      resumeCommand,
+    });
   }
   return result;
 }
@@ -114,7 +144,8 @@ function killSessionPtys(sessionId) {
   }
 }
 
-function startPty({ sessionId, paneId, cols, rows }) {
+// resumeId: 그 대화를 이어 연다. resumeLatest: 가장 최근 대화를 이어 연다. 둘 다 없으면 새로 시작.
+function startPty({ sessionId, paneId, cols, rows, resumeId, resumeLatest }) {
   const session = config.sessions.find((s) => s.id === sessionId);
   if (!session) throw new Error('세션을 찾을 수 없습니다.');
   const pane = session.panes.find((p) => p.id === paneId);
@@ -126,7 +157,20 @@ function startPty({ sessionId, paneId, cols, rows }) {
   const key = `${sessionId}:${paneId}`;
   killPty(key);
 
-  const args = agent.command ? ['-NoLogo', '-NoExit', '-Command', agent.command] : ['-NoLogo'];
+  let command = agent.command;
+  if (resumeId) {
+    // 대화 ID는 셸 명령에 들어가므로 형식을 엄격히 확인한다.
+    if (typeof resumeId !== 'string' || !/^[0-9a-zA-Z_-]{8,80}$/.test(resumeId)) {
+      throw new Error('대화 ID 형식이 올바르지 않습니다.');
+    }
+    const provider = history.kinds[agent.history];
+    if (!command || !provider) throw new Error('이 에이전트는 대화를 골라 여는 기능을 지원하지 않습니다.');
+    command = provider.resume(command, resumeId);
+  } else if (resumeLatest) {
+    if (!agent.resumeCommand) throw new Error('이 에이전트에는 이어 열기 명령이 설정되어 있지 않습니다.');
+    command = agent.resumeCommand;
+  }
+  const args = command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo'];
   const proc = pty.spawn(config.shell, args, {
     name: 'xterm-256color',
     cols: Math.max(20, cols || 80),
@@ -322,6 +366,15 @@ function registerIpc() {
     } catch {
       // 종료 직후의 resize는 무시
     }
+  });
+
+  ipcMain.handle('history:kinds', () => history.labels());
+  ipcMain.handle('history:list', (_e, cwd) => {
+    if (typeof cwd !== 'string' || !cwd) return [];
+    const used = new Set(config.agents.map((agent) => agent.history).filter(Boolean));
+    return [...used]
+      .flatMap((kind) => history.list(kind, cwd))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
   });
 
   ipcMain.handle('git:overview', (_e, cwd) => gitOverview(cwd));
