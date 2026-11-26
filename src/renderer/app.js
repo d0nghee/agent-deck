@@ -678,8 +678,16 @@ function menuItems(name, anchor) {
     return [
       ...state.config.agents.map((agent) => ({
         label: `새 대화 — ${agent.name}`,
-        onClick: () => setTimeout(() => chooseFolder(anchor, (dir) => openPane(agent.id, dir)), 0),
+        onClick: () => newConversation(agent),
       })),
+      {
+        label: '다른 폴더에서 새 대화…',
+        onClick: () =>
+          setTimeout(() => {
+            const target = (entry && agentOf(entry.agentId)) || state.config.agents[0];
+            chooseFolder(anchor, (dir) => openPane(target.id, dir));
+          }, 0),
+      },
       null,
       { label: '이미지 첨부…', onClick: pickImages },
       { label: '선택한 칸의 폴더 열기', onClick: () => entry && deck.openFolder(entry.cwd) },
@@ -1383,6 +1391,15 @@ function kindLabel(kind) {
   return found ? found.label : kind;
 }
 
+// 새 대화를 바로 연다. 폴더는 묻지 않고 선택한 칸의 폴더(없으면 최근 폴더)를 쓴다.
+// 쓸 폴더가 하나도 없는 첫 실행에서만 폴더를 고르게 한다. 폴더는 칸의 폴더 이름을 눌러 언제든 바꿀 수 있다.
+async function newConversation(agent) {
+  const focused = entryOf(state.focusedId);
+  let cwd = (focused && focused.cwd) || state.config.recentFolders[0] || '';
+  if (!cwd || !(await deck.folderExists(cwd))) cwd = await deck.pickFolder();
+  if (cwd) openPane(agent.id, cwd);
+}
+
 function chooseFolder(anchor, onPick) {
   const recent = state.config.recentFolders;
   const items = recent.map((dir) => ({ label: baseName(dir) || dir, sub: dir, onClick: () => onPick(dir) }));
@@ -1428,8 +1445,13 @@ function renderAgents() {
       renderAgents();
     });
     const add = el('button', 'agent-add', '＋');
-    add.title = `${agent.name} 새 대화 (폴더를 고릅니다)`;
+    add.title = `${agent.name} 새 대화 (오른쪽 클릭: 폴더 고르기)`;
     add.addEventListener('click', (e) => {
+      e.stopPropagation();
+      newConversation(agent);
+    });
+    add.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
       e.stopPropagation();
       chooseFolder(add, (dir) => openPane(agent.id, dir));
     });
