@@ -1781,10 +1781,20 @@ const PRESETS = [
     updatePackage: '@openai/codex',
   },
   {
-    label: 'Gemini CLI',
+    // Google이 개인 계정의 Gemini CLI 로그인을 종료하고 Antigravity CLI(agy)로 옮기게 했다.
+    label: 'Antigravity',
+    name: 'Antigravity',
+    command: 'agy',
+    color: '#6c9cff',
+    history: '', // 대화 기록 저장 형식을 아직 확인하지 못했다
+    resumeCommand: 'agy --continue',
+    updatePackage: '', // npm 패키지가 아니라 자체 설치 프로그램으로 설치한다
+  },
+  {
+    label: 'Gemini CLI (API 키)',
     name: 'Gemini',
     command: 'gemini',
-    color: '#6c9cff',
+    color: '#8ab4f8',
     history: 'gemini',
     resumeCommand: 'gemini --resume latest',
     updatePackage: '@google/gemini-cli',
@@ -1808,11 +1818,11 @@ function agentRow(agent) {
   color.value = agent.color;
   const name = el('input', 'name');
   name.type = 'text';
-  name.placeholder = '예: Gemini';
+  name.placeholder = '예: Antigravity';
   name.value = agent.name;
   const command = el('input', 'cmd command');
   command.type = 'text';
-  command.placeholder = '예: gemini (비우면 빈 셸)';
+  command.placeholder = '예: agy (비우면 빈 셸)';
   command.value = agent.command;
   command.spellcheck = false;
   const history = el('select', 'history');
@@ -1830,7 +1840,7 @@ function agentRow(agent) {
   resume.spellcheck = false;
   const update = el('input', 'cmd update');
   update.type = 'text';
-  update.placeholder = '예: @google/gemini-cli';
+  update.placeholder = '예: @openai/codex';
   update.title = '앱을 켤 때 자동으로 업데이트할 npm 패키지 이름. 비우면 업데이트하지 않습니다.';
   update.value = agent.updatePackage || '';
   update.spellcheck = false;

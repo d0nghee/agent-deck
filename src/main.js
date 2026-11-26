@@ -174,6 +174,24 @@ function loadConfig() {
       command: (raw.commands && raw.commands[agent.id]) || agent.command, // 아주 예전 형식
     }));
   }
+  // 한 번만 하는 설정 옮기기. 한 것은 migrations에 적어 두어 다시 하지 않는다.
+  const migrations = raw.migrations && typeof raw.migrations === 'object' ? { ...raw.migrations } : {};
+  if (!migrations.geminiToAntigravity) {
+    // 개인 요금제의 Gemini CLI는 2026년 6월에 종료되고 Antigravity CLI(agy)로 바뀌었다.
+    // 이 앱의 예전 기본값 그대로 등록된 Gemini 에이전트만 옮긴다. 한 번만 하므로, 그 뒤에 API 키용으로
+    // 다시 추가한 "Gemini CLI (API 키)" 에이전트는 건드리지 않는다.
+    for (const agent of agents) {
+      if (agent.name === 'Gemini' && agent.command === 'gemini' && agent.updatePackage === '@google/gemini-cli') {
+        agent.name = 'Antigravity';
+        agent.command = 'agy';
+        agent.history = '';
+        agent.resumeCommand = 'agy --continue';
+        agent.updatePackage = '';
+      }
+    }
+    migrations.geminiToAntigravity = true;
+  }
+
   let panes;
   let recentFolders = Array.isArray(raw.recentFolders) ? raw.recentFolders.filter((f) => typeof f === 'string') : [];
   if (Array.isArray(raw.panes)) {
@@ -197,6 +215,7 @@ function loadConfig() {
     agents,
     panes,
     recentFolders: [...new Set(recentFolders)].slice(0, MAX_RECENT_FOLDERS),
+    migrations,
     // 앱을 켤 때 CLI 새 버전을 확인해 설치할지, 마지막으로 확인한 시각
     autoUpdate: raw.autoUpdate !== false,
     lastUpdateCheck: Number(raw.lastUpdateCheck) || 0,
