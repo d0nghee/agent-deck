@@ -758,7 +758,7 @@ function menuItems(name, anchor) {
         : '아직 정보가 없습니다';
       items.push({
         label: `${agent.name}`,
-        sub: `${summary}${known ? `\n${relativeTime(known.at)} 기준 · ${refreshNote(agent)}` : ''}`,
+        sub: `${summary}${known ? `\n${relativeTime(known.at)} 기준` : ''}`,
       });
     }
     items.push(null);
@@ -1047,7 +1047,7 @@ function showUsage(agentId, paneId, anchor, pinned = false) {
   const stored = state.agentLimits[agentId];
   const foot = el('div', 'usage-foot');
   foot.append(
-    el('span', 'usage-fact', [stored && stored.at ? `${relativeTime(stored.at)} 기준` : '', refreshNote(agent)].filter(Boolean).join(' · ')),
+    el('span', 'usage-fact', stored && stored.at ? `${relativeTime(stored.at)} 기준` : ''),
   );
   if (agent.history === 'claude' || agent.history === 'codex') {
     const refresh = el('button', 'tool-link', '지금 확인');
@@ -1146,12 +1146,6 @@ function refreshLimitsPeriodically() {
       fetchLimits(agent, resetPassed);
     }
   }
-}
-
-function refreshNote(agent) {
-  if (agent.history === 'codex') return '5분마다 갱신';
-  if (agent.history === 'claude') return '30분마다 갱신 · 대화 중에는 응답마다';
-  return '';
 }
 
 function recordUsage(paneId, usage) {
