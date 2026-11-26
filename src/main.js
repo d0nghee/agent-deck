@@ -560,15 +560,6 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  // 앱 ID를 직접 정하면(알림에 필요) Windows는 "이 창을 다시 띄우는 방법"을 모르게 되어
-  // 작업 표시줄에 고정하는 메뉴를 숨긴다. 다시 띄울 명령과 아이콘을 알려 고정할 수 있게 한다.
-  win.setAppDetails({
-    appId: APP_ID,
-    appIconPath: ICON_PATH,
-    appIconIndex: 0,
-    relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`,
-    relaunchDisplayName: 'Agent Deck',
-  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
@@ -590,7 +581,32 @@ function createWindow() {
 
 app.setAppUserModelId(APP_ID);
 
+// 시작 메뉴에 이 앱의 바로가기를 등록한다(설치 프로그램이 하는 일과 같다).
+// Windows는 앱 ID가 같은 시작 메뉴 바로가기가 있어야 작업 표시줄 고정과 알림을 제대로 처리한다.
+// exe로 실행할 때는 항상 현재 exe를 가리키게 갱신하고, 개발 실행에서는 바로가기가 없을 때만 만든다.
+function registerStartMenuShortcut() {
+  if (process.platform !== 'win32') return;
+  try {
+    const folder = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+    const link = path.join(folder, 'Agent Deck.lnk');
+    const exists = fs.existsSync(link);
+    if (!app.isPackaged && exists) return;
+    shell.writeShortcutLink(link, exists ? 'update' : 'create', {
+      target: process.execPath,
+      args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
+      cwd: app.isPackaged ? path.dirname(process.execPath) : app.getAppPath(),
+      description: 'Agent Deck',
+      icon: ICON_PATH,
+      iconIndex: 0,
+      appUserModelId: APP_ID,
+    });
+  } catch {
+    // 바로가기를 만들지 못해도 앱 사용에는 지장이 없다
+  }
+}
+
 app.whenReady().then(() => {
+  registerStartMenuShortcut();
   config = loadConfig();
   saveConfig(); // 예전 형식에서 옮겨 온 내용을 바로 저장한다
   chatManager = createChatManager({
