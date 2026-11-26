@@ -134,8 +134,60 @@ function transcript(id) {
   return items;
 }
 
+const LIMIT_LABELS = { 300: '5시간', 10080: '주간' };
+
+// 기록 파일 끝에서 가장 최근의 token_count 이벤트를 찾아 화면용 사용량으로 정리한다.
+function usageFromFile(file) {
+  const { readTailText } = require('./util');
+  const lines = readTailText(file, 512 * 1024).split('\n');
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const record = parseJson(lines[i]);
+    if (!record || record.type !== 'event_msg' || !record.payload || record.payload.type !== 'token_count') continue;
+    const info = record.payload.info || {};
+    const rate = record.payload.rate_limits || {};
+    const last = info.last_token_usage || {};
+    const limits = [rate.primary, rate.secondary]
+      .filter((window) => window && typeof window.used_percent === 'number')
+      .map((window) => ({
+        label: LIMIT_LABELS[window.window_minutes] || `${Math.round((window.window_minutes || 0) / 60)}시간`,
+        usedPercent: Math.round(window.used_percent),
+        resetsAt: window.resets_at ? window.resets_at * 1000 : 0,
+      }));
+    return {
+      model: '',
+      contextTokens: last.input_tokens || 0,
+      contextWindow: info.model_context_window || 0,
+      outputTokens: last.output_tokens || 0,
+      costUsd: null,
+      limits,
+      plan: rate.plan_type || '',
+      at: Date.parse(record.timestamp) || 0,
+    };
+  }
+  return null;
+}
+
+// 특정 대화의 사용량
+function usage(id) {
+  const file = findFile(id);
+  return file ? usageFromFile(file) : null;
+}
+
+// 가장 최근에 쓴 대화에서 한도 사용률만 가져온다(앱을 켰을 때 바로 보여 주기 위해).
+function latestLimits() {
+  const files = [];
+  walk(path.join(os.homedir(), '.codex', 'sessions'), files);
+  for (const file of newestFirst(files, 8)) {
+    const found = usageFromFile(file);
+    if (found && found.limits.length) return { limits: found.limits, plan: found.plan, at: found.at };
+  }
+  return null;
+}
+
 module.exports = {
   label: 'Codex',
+  usage,
+  latestLimits,
   listAll,
   transcript,
   resume: (command, id) => `${command} resume ${id}`,

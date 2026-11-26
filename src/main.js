@@ -65,6 +65,27 @@ function clampZoom(value) {
   return Math.min(2, Math.max(0.6, Math.round(zoom * 10) / 10));
 }
 
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGES = 8;
+
+// 화면에서 넘어온 첨부 이미지를 검사한다: 허용된 형식, 개수와 크기 제한.
+function cleanImages(list) {
+  if (!Array.isArray(list)) return [];
+  const allowed = new Set(Object.values(IMAGE_TYPES));
+  return list
+    .filter(
+      (image) =>
+        image &&
+        allowed.has(image.mediaType) &&
+        typeof image.data === 'string' &&
+        image.data.length <= MAX_IMAGE_BYTES * 1.4 &&
+        /^[A-Za-z0-9+/=]+$/.test(image.data),
+    )
+    .slice(0, MAX_IMAGES)
+    .map((image) => ({ mediaType: image.mediaType, data: image.data }));
+}
+
 function isResumeId(value) {
   return typeof value === 'string' && /^[0-9a-zA-Z_-]{8,80}$/.test(value);
 }
@@ -478,12 +499,12 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('chat:send', (_e, { paneId, text }) => {
+  ipcMain.handle('chat:send', (_e, { paneId, text, images }) => {
     const pane = findPane(paneId);
     const agent = config.agents.find((a) => a.id === pane.agentId);
     if (pane.view !== 'chat' || !supportsChat(agent)) throw new Error('채팅 화면을 쓸 수 없는 칸입니다.');
     if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
-    return chatManager.ensure(pane, agent).send(String(text ?? ''));
+    return chatManager.ensure(pane, agent).send(String(text ?? ''), cleanImages(images));
   });
   ipcMain.handle('chat:interrupt', (_e, paneId) => chatManager.interrupt(paneId));
   ipcMain.handle('chat:permission', (_e, { requestId, allow }) => chatManager.answer(requestId, Boolean(allow)));
@@ -527,6 +548,53 @@ function registerIpc() {
     config.autoUpdate = Boolean(enabled);
     saveConfig();
     return config;
+  });
+
+  // 첨부할 이미지를 고른다. 내용을 읽어 화면에 넘긴다(너무 큰 파일은 건너뛴다).
+  ipcMain.handle('file:pickImages', async () => {
+    const picked = await dialog.showOpenDialog(win, {
+      title: '첨부할 이미지 선택',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
+    });
+    if (picked.canceled) return { images: [], skipped: [] };
+    const images = [];
+    const skipped = [];
+    for (const file of picked.filePaths.slice(0, MAX_IMAGES)) {
+      const mediaType = IMAGE_TYPES[path.extname(file).toLowerCase()];
+      try {
+        if (!mediaType || fs.statSync(file).size > MAX_IMAGE_BYTES) {
+          skipped.push(path.basename(file));
+          continue;
+        }
+        images.push({ name: path.basename(file), mediaType, data: fs.readFileSync(file).toString('base64') });
+      } catch {
+        skipped.push(path.basename(file));
+      }
+    }
+    return { images, skipped };
+  });
+
+  // 입력창에 경로를 넣기 위해 파일이나 폴더를 고른다.
+  ipcMain.handle('file:pickPaths', async (_e, { directory, startPath } = {}) => {
+    const picked = await dialog.showOpenDialog(win, {
+      title: directory ? '폴더 선택' : '파일 선택',
+      defaultPath: isDirectory(startPath) ? startPath : undefined,
+      properties: directory ? ['openDirectory'] : ['openFile', 'multiSelections'],
+    });
+    return picked.canceled ? [] : picked.filePaths;
+  });
+
+  // 앱을 켰을 때 바로 보여 줄 한도 사용률. 지금은 Codex만 기록 파일에서 읽을 수 있다.
+  ipcMain.handle('usage:initial', () => {
+    const result = {};
+    try {
+      const codex = history.kinds.codex.latestLimits();
+      if (codex) result.codex = codex;
+    } catch {
+      // 읽지 못하면 비워 둔다
+    }
+    return result;
   });
 
   ipcMain.handle('history:kinds', () => history.labels());

@@ -9,12 +9,16 @@ const path = require('node:path');
 const { resolveCommand, spawnCli, killTree, readJsonLines } = require('./resolve');
 const { cliEnv } = require('../env');
 
+const WINDOW_LABELS = { five_hour: '5시간', seven_day: '주간', seven_day_opus: '주간(Opus)', seven_day_sonnet: '주간(Sonnet)' };
+
 function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, pipePath, tempDir, nodePath }) {
   let child = null;
   let sessionId = conversationId || null;
   let running = false;
   let stderrTail = '';
   let disposed = false;
+  let model = '';
+  let limits = [];
 
   function writeMcpConfig() {
     fs.mkdirSync(tempDir, { recursive: true });
@@ -38,16 +42,53 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
     emit({ type: 'turn', state: 'idle', error: error || '' });
   }
 
+  // 응답이 끝날 때 오는 사용량을 화면용으로 정리한다.
+  function usageFromResult(record) {
+    const usage = record.usage || {};
+    const perModel = record.modelUsage || {};
+    const modelName = model || Object.keys(perModel)[0] || '';
+    const last = Array.isArray(usage.iterations) && usage.iterations.length ? usage.iterations.at(-1) : usage;
+    return {
+      model: modelName,
+      // 마지막 요청에 들어간 입력 전체(캐시 포함)가 지금 대화가 차지하는 크기다.
+      contextTokens:
+        (last.input_tokens || 0) + (last.cache_read_input_tokens || 0) + (last.cache_creation_input_tokens || 0),
+      contextWindow: (perModel[modelName] && perModel[modelName].contextWindow) || 0,
+      outputTokens: usage.output_tokens || 0,
+      costUsd: typeof record.total_cost_usd === 'number' ? record.total_cost_usd : null,
+      limits,
+      plan: '',
+    };
+  }
+
   function onRecord(record) {
     if (record.type === 'system' && record.subtype === 'init' && record.session_id) {
       sessionId = record.session_id;
+      model = record.model || model;
       emit({ type: 'session', id: sessionId });
       return;
     }
+    if (record.type === 'rate_limit_event' && record.rate_limit_info) {
+      const windows = record.rate_limit_info.unifiedWindows || {};
+      limits = Object.entries(windows).map(([key, info]) => ({
+        label: WINDOW_LABELS[key] || key,
+        usedPercent: Math.round((Number(info.utilization) || 0) * 100),
+        resetsAt: info.resetsAt ? info.resetsAt * 1000 : 0,
+      }));
+      emit({ type: 'usage', usage: { limits } });
+      return;
+    }
     if (record.parent_tool_use_id) return; // 하위 에이전트 내부 메시지는 표시하지 않는다
-    if (record.type === 'stream_event') {
+    if (record.type === 'system' && record.subtype === 'status') {
+      if (record.status === 'requesting') emit({ type: 'phase', phase: 'requesting' });
+    } else if (record.type === 'stream_event') {
       const event = record.event || {};
-      if (event.type === 'content_block_delta' && event.delta && event.delta.type === 'text_delta') {
+      if (event.type === 'content_block_start' && event.content_block) {
+        const kind = event.content_block.type;
+        if (kind === 'thinking' || kind === 'redacted_thinking') emit({ type: 'phase', phase: 'thinking' });
+        else if (kind === 'text') emit({ type: 'phase', phase: 'writing' });
+        else if (kind === 'tool_use') emit({ type: 'phase', phase: 'tool' });
+      } else if (event.type === 'content_block_delta' && event.delta && event.delta.type === 'text_delta') {
         emit({ type: 'delta', text: event.delta.text || '' });
       }
     } else if (record.type === 'assistant' && record.message) {
@@ -67,6 +108,7 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
         emit({ type: 'tool', id: block.tool_use_id, status: block.is_error ? 'error' : 'done', output });
       }
     } else if (record.type === 'result') {
+      emit({ type: 'usage', usage: usageFromResult(record) });
       finishTurn(record.is_error ? String(record.result || record.subtype || '오류가 발생했습니다.') : '');
     }
   }
@@ -109,13 +151,23 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
   }
 
   return {
-    async send(text) {
+    // images: [{ mediaType, data(base64) }]
+    async send(text, images = []) {
       if (running) throw new Error('이전 응답이 아직 끝나지 않았습니다.');
       running = true;
       emit({ type: 'turn', state: 'running' });
       try {
         await ensureProcess();
-        const message = { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null };
+        const content = images.length
+          ? [
+              ...images.map((image) => ({
+                type: 'image',
+                source: { type: 'base64', media_type: image.mediaType, data: image.data },
+              })),
+              { type: 'text', text },
+            ]
+          : text;
+        const message = { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null };
         child.stdin.write(`${JSON.stringify(message)}\n`);
       } catch (error) {
         finishTurn(error.message);

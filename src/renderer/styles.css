@@ -1690,3 +1690,137 @@ body {
 #menu {
   z-index: 40;
 }
+
+/* ---------- 첨부, + 버튼, 사용량 ---------- */
+.plus-btn {
+  flex: none;
+  align-self: flex-end;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.plus-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attachment {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  background: #0f1114;
+}
+
+.attachment img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.attachment button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.msg-user-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 78%;
+}
+
+.msg-user-col .bubble {
+  max-width: 100%;
+}
+
+.bubble-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.bubble-images img {
+  max-width: 220px;
+  max-height: 160px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  display: block;
+}
+
+.chat-working-time {
+  font-variant-numeric: tabular-nums;
+  color: #6f7785;
+}
+
+.pane-usage {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pane-usage:hover {
+  color: var(--text);
+  border-color: #3b424d;
+}
+
+.pane-usage.warn,
+.agent-usage.warn {
+  color: var(--warn);
+}
+
+.pane-usage.danger,
+.agent-usage.danger {
+  color: var(--del);
+}
+
+.agent-usage {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.menu-item.plain {
+  cursor: default;
+}
+
+.menu-item.plain:hover {
+  background: transparent;
+}

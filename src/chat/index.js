@@ -10,6 +10,8 @@
 //   { type: 'permission', requestId, toolName, input }    허용 여부 질문
 //   { type: 'permission_closed', requestId }              질문이 더 이상 유효하지 않음
 //   { type: 'notice', text }                              안내/오류 문구
+//   { type: 'phase', phase }                              지금 하는 일(requesting, thinking, writing, tool)
+//   { type: 'usage', usage }                              사용량(대화 크기, 한도 사용률, 비용 등)
 
 const net = require('node:net');
 const { createClaudeChat } = require('./claude');
@@ -95,7 +97,7 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
     if (agent.history === 'claude') {
       chat = createClaudeChat({ ...common, paneId: pane.id, pipePath, tempDir, nodePath });
     } else if (agent.history === 'codex') {
-      chat = createCodexChat({ ...common, getSandbox: () => pane.sandbox });
+      chat = createCodexChat({ ...common, getSandbox: () => pane.sandbox, tempDir, paneId: pane.id });
     } else {
       throw new Error('이 에이전트는 채팅 화면을 지원하지 않습니다.');
     }

@@ -161,7 +161,9 @@ function createChatView(handlers) {
   dots.append(chatEl('i'), chatEl('i'), chatEl('i'));
   const stop = chatEl('button', 'chat-stop', '중단');
   stop.addEventListener('click', () => handlers.onInterrupt());
-  working.append(dots, chatEl('span', 'chat-working-text', '응답을 작성하고 있습니다'), stop);
+  const workingText = chatEl('span', 'chat-working-text', '');
+  const workingTime = chatEl('span', 'chat-working-time', '');
+  working.append(dots, workingText, workingTime, stop);
   root.append(list, working);
 
   const tools = new Map(); // 도구 ID -> 카드 구성 요소
@@ -171,6 +173,24 @@ function createChatView(handlers) {
   let turn = null; // 에이전트가 답하고 있는 묶음(.turn-body). 내 메시지가 오면 끊는다.
   let lastAssistant = '';
   let renderQueued = false;
+  let workingSince = 0;
+  let workingTimer = 0;
+  const PHASES = {
+    requesting: '응답을 기다리는 중',
+    thinking: '생각하는 중',
+    writing: '답변을 쓰는 중',
+    tool: '도구를 실행하는 중',
+  };
+
+  // 멈춘 것처럼 보이지 않게, 지금 하는 일과 경과 시간을 계속 보여 준다.
+  function setPhase(phase) {
+    workingText.textContent = PHASES[phase] || PHASES.requesting;
+  }
+
+  function tickWorking() {
+    const seconds = Math.round((Date.now() - workingSince) / 1000);
+    workingTime.textContent = seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
+  }
 
   function nearBottom() {
     return root.scrollHeight - root.scrollTop - root.clientHeight < 80;
@@ -217,12 +237,25 @@ function createChatView(handlers) {
     if (stick) scrollToEnd();
   }
 
-  function addUser(text) {
+  // images: [{ mediaType, data(base64) }] — 첨부한 이미지는 말풍선 위에 작게 보여 준다.
+  function addUser(text, images = []) {
     clearEmpty();
     turn = null;
     streaming = null;
     const row = chatEl('div', 'msg-user');
-    row.append(chatEl('div', 'bubble', text));
+    const column = chatEl('div', 'msg-user-col');
+    if (images.length) {
+      const strip = chatEl('div', 'bubble-images');
+      for (const image of images) {
+        const img = chatEl('img');
+        img.src = `data:${image.mediaType};base64,${image.data}`;
+        img.alt = '첨부 이미지';
+        strip.append(img);
+      }
+      column.append(strip);
+    }
+    column.append(chatEl('div', 'bubble', text));
+    row.append(column);
     list.append(row);
     scrollToEnd();
   }
@@ -346,7 +379,14 @@ function createChatView(handlers) {
 
   function setWorking(on) {
     working.classList.toggle('hidden', !on);
-    if (on) scrollToEnd();
+    clearInterval(workingTimer);
+    if (on) {
+      workingSince = Date.now();
+      setPhase('requesting');
+      tickWorking();
+      workingTimer = setInterval(tickWorking, 1000);
+      scrollToEnd();
+    }
     if (!on) {
       streaming = null;
       // 응답이 끝났는데 '실행 중'으로 남은 도구는 끝난 것으로 표시한다.
@@ -385,7 +425,8 @@ function createChatView(handlers) {
       scrollToEnd();
     },
     handle(event) {
-      if (event.type === 'delta') addDelta(event.text);
+      if (event.type === 'phase') setPhase(event.phase);
+      else if (event.type === 'delta') addDelta(event.text);
       else if (event.type === 'assistant') addAssistant(event.text);
       else if (event.type === 'tool') upsertTool(event);
       else if (event.type === 'permission') addPermission(event);

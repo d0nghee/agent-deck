@@ -41,6 +41,10 @@ contextBridge.exposeInMainWorld('deck', {
   zoomStep: (step) => ipcRenderer.invoke('zoom:step', step),
   onZoomChanged: (handler) => on('zoom:changed', handler),
 
+  pickImages: () => ipcRenderer.invoke('file:pickImages'),
+  pickPaths: (args) => ipcRenderer.invoke('file:pickPaths', args),
+  initialUsage: () => ipcRenderer.invoke('usage:initial'),
+
   historyKinds: () => ipcRenderer.invoke('history:kinds'),
   historyAll: () => ipcRenderer.invoke('history:all'),
 

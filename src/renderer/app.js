@@ -28,6 +28,10 @@ const state = {
   gitOpen: false,
   gitSnapshot: '',
   diff: null, // { cwd, file }
+  attachments: [], // 입력창에 붙인 이미지 [{ name, mediaType, data(base64) }]
+  usage: new Map(), // paneId -> 그 칸의 사용량(대화 크기, 한도, 비용)
+  // 에이전트별로 마지막에 본 한도 사용률. 앱을 다시 켜도 보이도록 저장해 둔다.
+  agentLimits: JSON.parse(localStorage.getItem('agentLimits') || '{}'),
 };
 
 // ---------- 공통 ----------
@@ -143,7 +147,7 @@ function closeMenu() {
   $('#menu').classList.add('hidden');
 }
 
-// items: [{ label, sub, onClick }] 또는 구분선을 뜻하는 null
+// items: [{ label, sub, onClick }] 또는 구분선을 뜻하는 null. onClick이 없으면 정보만 보여 주는 줄이다.
 function showMenu(anchor, items) {
   const menu = $('#menu');
   menu.replaceChildren();
@@ -152,12 +156,16 @@ function showMenu(anchor, items) {
       menu.append(el('div', 'menu-sep'));
       continue;
     }
-    const button = el('button', 'menu-item');
+    const button = el('button', `menu-item ${item.onClick ? '' : 'plain'}`);
     const text = el('div', 'menu-text');
     text.append(el('div', '', item.label));
     if (item.sub) text.append(el('div', 'menu-sub', item.sub));
     button.append(text);
-    button.addEventListener('click', () => {
+    button.addEventListener('click', (e) => {
+      if (!item.onClick) {
+        e.stopPropagation(); // 정보 줄은 눌러도 메뉴를 닫지 않는다
+        return;
+      }
       closeMenu();
       item.onClick();
     });
@@ -193,6 +201,12 @@ function createPane(paneId) {
     sandbox.append(option);
   }
   const status = el('span', 'pane-state', '');
+  const usageChip = el('button', 'pane-usage hidden');
+  usageChip.title = '사용량 자세히 보기';
+  usageChip.addEventListener('click', (e) => {
+    e.stopPropagation();
+    showUsage(paneId, usageChip);
+  });
   const handoff = el('button', 'btn ghost small', '넘기기');
   handoff.title = isChat
     ? '마지막 답변(또는 드래그해 선택한 부분)을 다른 칸에 검토 요청으로 넘깁니다'
@@ -209,7 +223,7 @@ function createPane(paneId) {
   close.title = '이 칸 닫기';
   // 칸이 좁으면 버튼 묶음이 아랫줄로 내려가고, 이름과 폴더는 항상 보인다.
   const titleBox = el('div', 'pane-title');
-  titleBox.append(name, folder, sandbox, status);
+  titleBox.append(name, folder, sandbox, usageChip, status);
   const actions = el('div', 'pane-actions');
   actions.append(handoff, resume, restart, viewToggle, close);
   head.append(titleBox, actions);
@@ -222,6 +236,7 @@ function createPane(paneId) {
     folder,
     sandbox,
     viewToggle,
+    usageChip,
     status,
     resumeButton: resume,
     chat: null, // 채팅 화면일 때
@@ -392,6 +407,7 @@ function syncPanes() {
       state.panes.delete(id);
       state.targets.delete(id);
       state.pendingResume.delete(id);
+      state.usage.delete(id);
     } else if (pane.view !== entryOf(id).view) {
       // 보기 방식(채팅 ↔ 터미널)이 바뀐 칸은 새로 만든다. 아래에서 같은 대화를 이어 연다.
       disposePane(pane);
@@ -420,6 +436,7 @@ function syncPanes() {
     pane.viewToggle.classList.toggle('hidden', !chatCapable);
     pane.sandbox.classList.toggle('hidden', !(pane.chat && agent.history === 'codex'));
     pane.sandbox.value = entry.sandbox || 'workspace-write';
+    renderUsageChip(pane);
     if (!pane.opened) {
       if (pane.term) {
         pane.term.open(pane.termHost);
@@ -557,6 +574,205 @@ async function openPane(agentId, cwd, resumeId) {
   renderTargets();
 }
 
+// ---------- 사용량 ----------
+
+function limitClass(percent) {
+  return percent >= 90 ? 'danger' : percent >= 70 ? 'warn' : '';
+}
+
+function limitsText(limits) {
+  return (limits || []).map((limit) => `${limit.label} ${limit.usedPercent}%`).join(' · ');
+}
+
+function formatTokens(count) {
+  if (!count) return '0';
+  return count >= 1000000 ? `${(count / 1000000).toFixed(2)}M` : count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+}
+
+function formatReset(ms) {
+  if (!ms) return '';
+  const date = new Date(ms);
+  return `${date.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })} ${date.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}에 초기화`;
+}
+
+// 칸 머리글의 작은 사용량 표시: 한도 사용률이 있으면 그것을, 없으면 대화 크기를 보여 준다.
+function renderUsageChip(pane) {
+  const entry = entryOf(pane.id);
+  const usage = state.usage.get(pane.id);
+  const stored = entry ? state.agentLimits[entry.agentId] : null;
+  const limits = usage && usage.limits && usage.limits.length ? usage.limits : stored ? stored.limits : [];
+  let text = limitsText(limits);
+  if (!text && usage && usage.contextTokens) text = `대화 ${formatTokens(usage.contextTokens)} 토큰`;
+  pane.usageChip.textContent = text;
+  pane.usageChip.classList.toggle('hidden', !text || !pane.chat);
+  const worst = Math.max(0, ...limits.map((limit) => limit.usedPercent));
+  pane.usageChip.className = `pane-usage ${text && pane.chat ? '' : 'hidden'} ${limitClass(worst)}`;
+}
+
+function recordUsage(paneId, usage) {
+  const merged = { ...(state.usage.get(paneId) || {}), ...usage };
+  state.usage.set(paneId, merged);
+  const entry = entryOf(paneId);
+  if (entry && merged.limits && merged.limits.length) {
+    state.agentLimits[entry.agentId] = { limits: merged.limits, plan: merged.plan || '', at: Date.now() };
+    localStorage.setItem('agentLimits', JSON.stringify(state.agentLimits));
+  }
+  // 같은 에이전트의 다른 칸에도 새 한도 사용률을 반영한다.
+  for (const pane of state.panes.values()) renderUsageChip(pane);
+  renderAgents();
+}
+
+function showUsage(paneId, anchor) {
+  const entry = entryOf(paneId);
+  if (!entry) return;
+  const agent = agentOf(entry.agentId);
+  const usage = state.usage.get(paneId) || {};
+  const stored = state.agentLimits[entry.agentId];
+  const limits = usage.limits && usage.limits.length ? usage.limits : stored ? stored.limits : [];
+  const items = [];
+  for (const limit of limits) {
+    items.push({ label: `${limit.label} 한도  ${limit.usedPercent}% 사용`, sub: formatReset(limit.resetsAt) });
+  }
+  if (!limits.length) items.push({ label: '한도 사용률', sub: '아직 정보가 없습니다. 메시지를 한 번 보내면 표시됩니다.' });
+  if (usage.contextTokens) {
+    const percent = usage.contextWindow ? ` (${Math.round((usage.contextTokens / usage.contextWindow) * 100)}%)` : '';
+    const total = usage.contextWindow ? ` / ${formatTokens(usage.contextWindow)}` : '';
+    items.push({ label: `이 대화의 크기  ${formatTokens(usage.contextTokens)}${total} 토큰${percent}`, sub: '대화가 길어질수록 응답이 느려지고 사용량이 빨리 찹니다.' });
+  }
+  if (usage.outputTokens) items.push({ label: `마지막 응답  출력 ${formatTokens(usage.outputTokens)} 토큰` });
+  if (typeof usage.costUsd === 'number') {
+    items.push({ label: `이번 실행 누적  $${usage.costUsd.toFixed(2)}`, sub: 'API 요금으로 환산한 값입니다. 구독 요금제에서는 실제 청구액이 아닙니다.' });
+  }
+  const meta = [usage.model, usage.plan || (stored && stored.plan)].filter(Boolean).join(' · ');
+  if (meta) items.push({ label: agent.name, sub: meta });
+  showMenu(anchor, items);
+}
+
+// ---------- 첨부 이미지 ----------
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGES = 8;
+
+function renderAttachments() {
+  const box = $('#attachments');
+  box.replaceChildren();
+  box.classList.toggle('hidden', !state.attachments.length);
+  state.attachments.forEach((image, index) => {
+    const item = el('div', 'attachment');
+    item.title = image.name;
+    const img = el('img');
+    img.src = `data:${image.mediaType};base64,${image.data}`;
+    img.alt = image.name;
+    const remove = el('button', '', '×');
+    remove.title = '첨부 빼기';
+    remove.addEventListener('click', () => {
+      state.attachments.splice(index, 1);
+      renderAttachments();
+    });
+    item.append(img, remove);
+    box.append(item);
+  });
+}
+
+function addAttachments(images) {
+  const room = MAX_IMAGES - state.attachments.length;
+  if (images.length > room) toast(`이미지는 한 번에 ${MAX_IMAGES}장까지 첨부할 수 있습니다.`);
+  state.attachments.push(...images.slice(0, Math.max(0, room)));
+  renderAttachments();
+}
+
+// 클립보드나 끌어다 놓은 이미지 파일을 첨부로 읽는다.
+function readImageFiles(files) {
+  const accepted = [];
+  let skipped = 0;
+  const jobs = [...files].map(
+    (file) =>
+      new Promise((resolve) => {
+        if (!IMAGE_TYPES.includes(file.type) || file.size > MAX_IMAGE_BYTES) {
+          skipped += 1;
+          resolve();
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const data = String(reader.result).split(',')[1] || '';
+          if (data) accepted.push({ name: file.name || '붙여넣은 이미지', mediaType: file.type, data });
+          resolve();
+        };
+        reader.onerror = () => resolve();
+        reader.readAsDataURL(file);
+      }),
+  );
+  return Promise.all(jobs).then(() => {
+    if (skipped) toast('PNG, JPG, GIF, WEBP 형식이고 5MB 이하인 이미지만 첨부할 수 있습니다.');
+    if (accepted.length) addAttachments(accepted);
+  });
+}
+
+async function pickImages() {
+  const result = await deck.pickImages();
+  if (result.skipped.length) toast(`첨부하지 못한 파일: ${result.skipped.join(', ')} (5MB 이하 이미지만 가능)`);
+  if (result.images.length) addAttachments(result.images);
+}
+
+function insertIntoPrompt(text) {
+  const prompt = $('#prompt');
+  const start = prompt.selectionStart ?? prompt.value.length;
+  const end = prompt.selectionEnd ?? prompt.value.length;
+  const before = prompt.value.slice(0, start);
+  const spacer = before && !/\s$/.test(before) ? ' ' : '';
+  prompt.value = `${before}${spacer}${text}${prompt.value.slice(end)}`;
+  autoGrow();
+  prompt.focus();
+}
+
+// 입력창 왼쪽 + 버튼의 메뉴
+function openComposerMenu(anchor) {
+  const entry = entryOf(state.focusedId);
+  const pane = state.panes.get(state.focusedId);
+  const items = [
+    { label: '이미지 첨부…', sub: '입력창에 Ctrl+V로 붙여넣어도 됩니다', onClick: pickImages },
+    {
+      label: '파일 경로 넣기…',
+      sub: '고른 파일의 경로를 입력창에 적습니다',
+      onClick: async () => {
+        const paths = await deck.pickPaths({ directory: false, startPath: entry ? entry.cwd : undefined });
+        if (paths.length) insertIntoPrompt(paths.map((file) => `\`${file}\``).join(' '));
+      },
+    },
+    {
+      label: '폴더 경로 넣기…',
+      onClick: async () => {
+        const paths = await deck.pickPaths({ directory: true, startPath: entry ? entry.cwd : undefined });
+        if (paths.length) insertIntoPrompt(`\`${paths[0]}\``);
+      },
+    },
+    {
+      label: 'Git 변경 리뷰 요청 문구',
+      sub: '커밋하지 않은 변경 사항을 리뷰해 달라는 문구를 채웁니다',
+      onClick: () =>
+        fillPrompt(
+          '현재 작업 폴더의 커밋되지 않은 변경 사항(git status, git diff)을 리뷰해줘. 버그, 회귀, 빠진 테스트 위주로 봐줘.',
+        ),
+    },
+  ];
+  if (entry && pane) {
+    const agent = agentOf(entry.agentId);
+    const chatCapable = Boolean(agent.command) && CHAT_KINDS.includes(agent.history);
+    items.push(null);
+    items.push({ label: `${paneLabel(entry.id)} — 새 대화 시작`, onClick: () => startPane(pane) });
+    if (pane.chat ? agent.history : agent.resumeCommand) {
+      items.push({ label: '이 폴더의 최근 대화 이어 열기', onClick: () => startPane(pane, { resumeLatest: true }) });
+    }
+    if (chatCapable) {
+      items.push({ label: pane.chat ? '터미널 화면으로 전환' : '채팅 화면으로 전환', onClick: () => pane.viewToggle.click() });
+    }
+    if (pane.chat) items.push({ label: '사용량 보기', onClick: () => showUsage(entry.id, anchor) });
+  }
+  showMenu(anchor, items);
+}
+
 // ---------- 작업 상태 ----------
 
 function setPaneState(pane, patch) {
@@ -603,6 +819,10 @@ deck.onChatEvent(({ paneId, event }) => {
     const entry = entryOf(paneId);
     if (entry) entry.conversationId = event.id;
     renderAgents();
+    return;
+  }
+  if (event.type === 'usage') {
+    recordUsage(paneId, event.usage);
     return;
   }
   pane.chat.handle(event);
@@ -694,7 +914,14 @@ function renderAgents() {
     const openCount = state.config.panes.filter((entry) => entry.agentId === agent.id).length;
     const label = el('span', 'agent-name', agent.name);
     if (collapsed && openCount) label.append(el('span', 'agent-count', `  열린 칸 ${openCount}`));
-    head.append(el('span', 'agent-caret'), swatch(agent.color), label, add);
+    const known = state.agentLimits[agent.id];
+    const usageText = known ? limitsText(known.limits) : '';
+    const usageNode = el('span', 'agent-usage', usageText);
+    if (known) {
+      usageNode.className = `agent-usage ${limitClass(Math.max(0, ...known.limits.map((limit) => limit.usedPercent)))}`;
+      usageNode.title = known.limits.map((limit) => `${limit.label} ${limit.usedPercent}% 사용 · ${formatReset(limit.resetsAt)}`).join('\n');
+    }
+    head.append(el('span', 'agent-caret'), swatch(agent.color), label, usageNode, add);
     group.append(head);
     if (collapsed) {
       list.append(group);
@@ -806,6 +1033,15 @@ async function openConversation(item, agent, forceNewPane) {
     return;
   }
 
+  // 방금 전까지 기록이 바뀐 대화는 다른 프로그램(데스크톱 앱, 다른 터미널)에서 진행 중일 수 있다.
+  // 두 곳에서 같은 대화를 이어 가면 기록이 섞이므로 먼저 묻는다.
+  if (Date.now() - item.updatedAt < 2 * 60 * 1000) {
+    const message =
+      `"${item.title}"\n\n이 대화는 방금 전까지 기록이 바뀌었습니다. 다른 프로그램에서 진행 중인 대화라면 ` +
+      '여기서 이어 가지 마세요. 두 곳에서 동시에 쓰면 기록이 섞입니다.\n\n그래도 열까요?';
+    if (!window.confirm(message)) return;
+  }
+
   let cwd = item.cwd;
   if (!cwd || !(await deck.folderExists(cwd))) {
     const where = cwd ? `폴더를 찾을 수 없습니다:\n${cwd}` : '이 대화의 폴더를 알 수 없습니다.';
@@ -884,7 +1120,8 @@ function fillPrompt(text) {
 
 function sendPrompt() {
   const prompt = $('#prompt');
-  const text = prompt.value.trim();
+  const images = state.attachments.map((image) => ({ mediaType: image.mediaType, data: image.data }));
+  const text = prompt.value.trim() || (images.length ? '첨부한 이미지를 확인해줘.' : '');
   if (!text) return;
   const panes = state.config.panes.filter((p) => state.targets.has(p.id)).map((p) => state.panes.get(p.id));
   if (!panes.length) {
@@ -896,10 +1133,15 @@ function sendPrompt() {
     toast(`${stillBusy.map((pane) => paneLabel(pane.id)).join(', ')} 칸이 아직 응답 중입니다. 끝난 뒤에 보내 주세요.`);
     return;
   }
+  const terminals = panes.filter((pane) => !pane.chat);
+  if (images.length && terminals.length) {
+    toast(`${terminals.map((pane) => paneLabel(pane.id)).join(', ')} 칸은 터미널 화면이라 이미지를 보낼 수 없습니다. 대상에서 빼거나 채팅 화면으로 전환하세요.`);
+    return;
+  }
   for (const pane of panes) {
     if (pane.chat) {
-      pane.chat.addUser(text);
-      deck.sendChat({ paneId: pane.id, text }).catch((error) => {
+      pane.chat.addUser(text, images);
+      deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
         pane.chat.handle({ type: 'turn', state: 'idle', error: error.message });
         setPaneState(pane, { busy: false });
       });
@@ -913,6 +1155,8 @@ function sendPrompt() {
     }, 250);
   }
   prompt.value = '';
+  state.attachments = [];
+  renderAttachments();
   autoGrow();
 }
 
@@ -1294,6 +1538,24 @@ async function init() {
   $('#agents-save').addEventListener('click', saveAgents);
 
   $('#send').addEventListener('click', sendPrompt);
+  $('#composer-plus').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openComposerMenu($('#composer-plus'));
+  });
+  // 이미지를 복사한 뒤 입력창에서 Ctrl+V 하면 첨부된다. 글자는 평소대로 붙는다.
+  $('#prompt').addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter((file) => file.type.startsWith('image/'));
+    if (!files.length) return;
+    e.preventDefault();
+    readImageFiles(files);
+  });
+  // 이미지 파일을 입력창 영역에 끌어다 놓아도 첨부된다.
+  $('#composer').addEventListener('dragover', (e) => e.preventDefault());
+  $('#composer').addEventListener('drop', (e) => {
+    e.preventDefault();
+    const files = [...(e.dataTransfer ? e.dataTransfer.files : [])].filter((file) => file.type.startsWith('image/'));
+    if (files.length) readImageFiles(files);
+  });
   $('#prompt').addEventListener('input', autoGrow);
   $('#prompt').addEventListener('keydown', (e) => {
     // 한글 조합 중의 Enter는 전송하지 않는다
@@ -1324,6 +1586,16 @@ async function init() {
   $('#toggle-git').classList.toggle('active', state.gitOpen);
 
   // 기록을 먼저 읽어 두면, 실행 시점에 이미 있던 대화와 새로 생긴 대화를 구분할 수 있다.
+  try {
+    const initial = await deck.initialUsage();
+    for (const agent of state.config.agents) {
+      const found = initial[agent.history];
+      const known = state.agentLimits[agent.id];
+      if (found && (!known || found.at > known.at)) state.agentLimits[agent.id] = found;
+    }
+  } catch {
+    // 사용량을 읽지 못해도 앱 사용에는 지장이 없다
+  }
   renderAgents();
   await runUpdates(false); // 칸을 띄우기 전에 CLI 새 버전을 설치한다
   await refreshHistory();

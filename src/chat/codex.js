@@ -4,22 +4,39 @@
 // `codex exec resume <대화 ID>`로 같은 대화를 잇는다. 프롬프트는 표준 입력으로 넘긴다.
 // exec 모드에는 대화형 승인 단계가 없어서, 허용 범위는 샌드박스 설정으로 정한다.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { resolveCommand, spawnCli, killTree, readJsonLines } = require('./resolve');
 const { cliEnv } = require('../env');
+const codexHistory = require('../history/codex');
 
 const SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'];
+const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
-function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox }) {
+function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox, tempDir, paneId }) {
   let child = null;
   let threadId = conversationId || null;
   let running = false;
   let stderrTail = '';
   let disposed = false;
+  let imageCount = 0;
 
   function finishTurn(error) {
     if (!running && !error) return;
     running = false;
     emit({ type: 'turn', state: 'idle', error: error || '' });
+  }
+
+  // 첨부 이미지는 파일로 저장해 -i 옵션으로 넘긴다.
+  function saveImages(images) {
+    if (!images.length) return [];
+    fs.mkdirSync(tempDir, { recursive: true });
+    return images.map((image) => {
+      imageCount += 1;
+      const file = path.join(tempDir, `img-${paneId}-${Date.now()}-${imageCount}.${EXTENSIONS[image.mediaType] || 'png'}`);
+      fs.writeFileSync(file, Buffer.from(image.data, 'base64'));
+      return file;
+    });
   }
 
   function toolFromItem(item, status) {
@@ -57,22 +74,44 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox
     return null;
   }
 
+  // 한도 사용률과 대화 크기는 exec 출력에는 없고 기록 파일에 남으므로, 응답이 끝난 뒤 거기서 읽는다.
+  function emitUsage(turnUsage) {
+    let usage = null;
+    try {
+      usage = threadId ? codexHistory.usage(threadId) : null;
+    } catch {
+      usage = null;
+    }
+    if (!usage && turnUsage) {
+      usage = { contextTokens: turnUsage.input_tokens || 0, outputTokens: turnUsage.output_tokens || 0, limits: [] };
+    }
+    if (usage) emit({ type: 'usage', usage });
+  }
+
   function onRecord(record) {
     if (record.type === 'thread.started' && record.thread_id) {
       threadId = record.thread_id;
       emit({ type: 'session', id: threadId });
+    } else if (record.type === 'turn.started') {
+      emit({ type: 'phase', phase: 'requesting' });
     } else if (record.type === 'item.started' || record.type === 'item.updated' || record.type === 'item.completed') {
       const item = record.item || {};
       const done = record.type === 'item.completed';
       if (item.type === 'agent_message') {
         if (done && item.text) emit({ type: 'assistant', text: item.text });
+      } else if (item.type === 'reasoning') {
+        emit({ type: 'phase', phase: 'thinking' });
       } else if (item.type === 'error') {
         if (done) emit({ type: 'notice', text: String(item.message || '오류') });
       } else {
         const tool = toolFromItem(item, done ? 'done' : 'running');
-        if (tool) emit(tool);
+        if (tool) {
+          emit(tool);
+          emit({ type: 'phase', phase: done ? 'requesting' : 'tool' });
+        }
       }
     } else if (record.type === 'turn.completed') {
+      emitUsage(record.usage);
       finishTurn('');
     } else if (record.type === 'turn.failed') {
       finishTurn(String((record.error && record.error.message) || '응답에 실패했습니다.'));
@@ -82,7 +121,8 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox
   }
 
   return {
-    async send(text) {
+    // images: [{ mediaType, data(base64) }]
+    async send(text, images = []) {
       if (running) throw new Error('이전 응답이 아직 끝나지 않았습니다.');
       running = true;
       emit({ type: 'turn', state: 'running' });
@@ -90,6 +130,8 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox
         const resolved = await resolveCommand(shell, command);
         const sandbox = SANDBOXES.includes(getSandbox()) ? getSandbox() : 'workspace-write';
         const args = threadId ? ['exec', 'resume', threadId] : ['exec'];
+        // -i는 여러 값을 받으므로 파일마다 따로 적고, 프롬프트 자리('-')와 붙지 않게 다른 옵션 앞에 둔다.
+        for (const file of saveImages(images)) args.push('-i', file);
         args.push('--json', '--skip-git-repo-check', '-c', `sandbox_mode=${sandbox}`, '-');
         const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
         child = proc;
