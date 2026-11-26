@@ -37,6 +37,8 @@ contextBridge.exposeInMainWorld('deck', {
   onPtyData: (handler) => on('pty:data', handler),
   onPtyExit: (handler) => on('pty:exit', handler),
 
+  harnessStatus: () => ipcRenderer.invoke('harness:status'),
+  harnessInstall: (scope) => ipcRenderer.invoke('harness:install', scope),
   runUpdates: (args) => ipcRenderer.invoke('updates:run', args),
   onUpdateStatus: (handler) => on('updates:status', handler),
   setAutoUpdate: (enabled) => ipcRenderer.invoke('settings:setAutoUpdate', enabled),

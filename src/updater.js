@@ -95,4 +95,4 @@ async function updateAll({ shell, agents, onStatus }) {
   return results;
 }
 
-module.exports = { updateAll, compareVersions };
+module.exports = { updateAll, compareVersions, run };

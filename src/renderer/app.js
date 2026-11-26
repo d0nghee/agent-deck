@@ -27,6 +27,7 @@ const state = {
   showAutomated: new Set(), // '다른 도구가 실행한 대화'를 펼친 에이전트
   openSubs: new Set(), // 왼쪽 목록에서 하위 에이전트를 펼쳐 둔 대화
   subView: null, // 하위 에이전트 대화를 보여 주는 채팅 화면
+  harness: null, // hehehe 하네스 상태 { latest, installed: { global, claude }, outdated }
   collapsed: new Set(JSON.parse(localStorage.getItem('collapsedAgents') || '[]')), // 목록을 접어 둔 에이전트
   gitOpen: false,
   gitSnapshot: '',
@@ -54,6 +55,55 @@ function hideToast() {
   $('#toast').classList.add('hidden');
 }
 
+// ---------- hehehe 하네스 ----------
+
+const HARNESS_SCOPES = { global: 'Codex 전역', claude: 'Claude Code' };
+
+// 하네스 상태를 읽는다. announce가 참이면 새 버전이 있을 때 토스트로 알린다.
+async function refreshHarness(announce) {
+  try {
+    state.harness = await deck.harnessStatus();
+  } catch {
+    return;
+  }
+  if (!announce || !state.harness.outdated.length) return;
+  const where = state.harness.outdated
+    .map((scope) => `${HARNESS_SCOPES[scope]} ${state.harness.installed[scope]}`)
+    .join(', ');
+  toast(`hehehe 하네스 새 버전 ${state.harness.latest}이 있습니다 (설치됨: ${where}).\n위쪽 메뉴의 에이전트 → hehehe 하네스에서 업데이트할 수 있습니다.`, 9000);
+}
+
+function harnessSummary() {
+  const harness = state.harness;
+  if (!harness) return '상태를 확인하는 중입니다';
+  const lines = Object.entries(HARNESS_SCOPES).map(
+    ([scope, label]) => `${label}: ${harness.installed[scope] ? `${harness.installed[scope]} 설치됨` : '설치 안 됨'}`,
+  );
+  lines.push(harness.latest ? `최신 버전: ${harness.latest}` : '최신 버전을 확인하지 못했습니다');
+  return lines.join('\n');
+}
+
+async function installHarness(scope) {
+  const label = HARNESS_SCOPES[scope];
+  toast(`hehehe 하네스를 ${label}에 설치하고 있습니다… (1분쯤 걸릴 수 있습니다)`, 0);
+  try {
+    const done = await deck.harnessInstall(scope);
+    if (done.ok) {
+      toast(
+        done.from && done.from !== done.to
+          ? `hehehe 하네스(${label}) 업데이트: ${done.from} → ${done.to}`
+          : `hehehe 하네스(${label}) ${done.to} 설치를 마쳤습니다.`,
+        7000,
+      );
+    } else {
+      toast(`hehehe 하네스(${label}) 설치에 실패했습니다.\n${done.detail}`, 12000);
+    }
+  } catch (error) {
+    toast(`hehehe 하네스(${label}) 설치에 실패했습니다.\n${error.message}`, 12000);
+  }
+  refreshHarness(false);
+}
+
 // CLI 자동 업데이트를 돌리고 결과를 알린다. 칸을 띄우기 전에 부른다.
 async function runUpdates(force) {
   const off = deck.onUpdateStatus((text) => toast(text, 0));
@@ -65,13 +115,15 @@ async function runUpdates(force) {
   }
   off();
   hideToast();
-  const lines = outcome.results.map((item) =>
-    item.updated
-      ? `${item.name} CLI 업데이트: ${item.from} → ${item.to}`
-      : `${item.name} CLI 업데이트 실패 (${item.from} → ${item.to}): ${item.error}`,
-  );
+  const lines = outcome.results.map((item) => {
+    const what = item.kind === 'harness' ? item.name : `${item.name} CLI`;
+    return item.updated
+      ? `${what} 업데이트: ${item.from} → ${item.to}`
+      : `${what} 업데이트 실패 (${item.from} → ${item.to}): ${item.error}`;
+  });
   if (lines.length) toast(lines.join('\n'), 8000);
-  else if (force) toast('모든 CLI가 최신 버전입니다.');
+  else if (force) toast('모든 CLI와 hehehe 하네스가 최신 버전입니다.');
+  if (!outcome.skipped) refreshHarness(false);
   return outcome;
 }
 
@@ -671,6 +723,27 @@ function menuItems(name, anchor) {
           const config = await deck.setAutoUpdate(!auto);
           state.config.autoUpdate = config.autoUpdate;
           toast(`CLI 자동 업데이트를 ${config.autoUpdate ? '켰습니다' : '껐습니다'}.`);
+        },
+      },
+      null,
+      { label: 'hehehe 하네스', sub: harnessSummary() },
+      ...Object.entries(HARNESS_SCOPES).map(([scope, label]) => {
+        const current = state.harness && state.harness.installed[scope];
+        const outdated = state.harness && state.harness.outdated.includes(scope);
+        return {
+          label: `${label}에 ${current ? (outdated ? '업데이트' : '다시 설치') : '설치'}`,
+          sub:
+            scope === 'global'
+              ? 'npx harness-hehehe@latest install --global'
+              : 'npx harness-hehehe@latest install --claude',
+          onClick: () => installHarness(scope),
+        };
+      }),
+      {
+        label: '하네스 상태 다시 확인',
+        onClick: async () => {
+          await refreshHarness(false);
+          toast(harnessSummary(), 6000);
         },
       },
     ];
@@ -2115,7 +2188,8 @@ async function init() {
     else if (agent.history === 'claude' && agent.command) fetchLimits(agent, false);
   }
   renderAgents();
-  await runUpdates(false); // 칸을 띄우기 전에 CLI 새 버전을 설치한다
+  const startupUpdates = await runUpdates(false); // 칸을 띄우기 전에 CLI와 하네스의 새 버전을 설치한다
+  if (startupUpdates.skipped) refreshHarness(true); // 자동 업데이트를 하지 않았으면 새 버전이 있다는 것만 알린다
   await refreshHistory();
   applyConfig(state.config);
 

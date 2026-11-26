@@ -7,6 +7,7 @@ const { execFile } = require('node:child_process');
 const pty = require('@lydell/node-pty');
 const history = require('./history');
 const { updateAll } = require('./updater');
+const harness = require('./harness');
 const { probeClaudeLimits } = require('./chat/claude-usage');
 const { cliEnv } = require('./env');
 const { createChatManager, CHAT_KINDS, SANDBOXES } = require('./chat');
@@ -553,10 +554,39 @@ function registerIpc() {
     } catch {
       results = [];
     }
+    // hehehe 하네스: 이미 설치된 범위에 새 버전이 있으면 함께 올린다.
+    try {
+      const state = await harness.status(config.shell);
+      for (const scope of state.outdated) {
+        send('updates:status', `hehehe 하네스(${harness.SCOPES[scope].label})를 ${state.latest} 버전으로 업데이트하고 있습니다…`);
+        const done = await harness.install(config.shell, scope);
+        results.push({
+          name: `hehehe 하네스(${done.label})`,
+          pkg: 'harness-hehehe',
+          from: done.from,
+          to: done.ok ? done.to : state.latest,
+          updated: done.ok,
+          error: done.ok ? '' : done.detail || '설치에 실패했습니다.',
+          kind: 'harness',
+        });
+      }
+    } catch {
+      // 하네스 확인 실패는 앱 사용을 막지 않는다
+    }
     config.lastUpdateCheck = Date.now();
     saveConfig();
     return { skipped: false, results };
   });
+
+  // hehehe 하네스의 설치 상태와, 메뉴에서 고른 범위에 설치하기
+  ipcMain.handle('harness:status', async () => {
+    try {
+      return await harness.status(config.shell);
+    } catch {
+      return { latest: '', installed: { global: null, claude: null }, outdated: [] };
+    }
+  });
+  ipcMain.handle('harness:install', (_e, scope) => harness.install(config.shell, scope));
 
   ipcMain.handle('settings:setAutoUpdate', (_e, enabled) => {
     config.autoUpdate = Boolean(enabled);
