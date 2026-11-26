@@ -33,12 +33,39 @@ const state = {
 // ---------- 공통 ----------
 
 let toastTimer = null;
-function toast(message) {
+function toast(message, duration = 3000) {
   const node = $('#toast');
   node.textContent = message;
   node.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.add('hidden'), 3000);
+  // duration이 0이면 다음 안내가 올 때까지 남겨 둔다(진행 중 표시).
+  if (duration > 0) toastTimer = setTimeout(() => node.classList.add('hidden'), duration);
+}
+
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('#toast').classList.add('hidden');
+}
+
+// CLI 자동 업데이트를 돌리고 결과를 알린다. 칸을 띄우기 전에 부른다.
+async function runUpdates(force) {
+  const off = deck.onUpdateStatus((text) => toast(text, 0));
+  let outcome = { skipped: true, results: [] };
+  try {
+    outcome = await deck.runUpdates({ force });
+  } catch {
+    // 업데이트 확인 실패는 앱 사용을 막지 않는다
+  }
+  off();
+  hideToast();
+  const lines = outcome.results.map((item) =>
+    item.updated
+      ? `${item.name} CLI 업데이트: ${item.from} → ${item.to}`
+      : `${item.name} CLI 업데이트 실패 (${item.from} → ${item.to}): ${item.error}`,
+  );
+  if (lines.length) toast(lines.join('\n'), 8000);
+  else if (force) toast('모든 CLI가 최신 버전입니다.');
+  return outcome;
 }
 
 function samePath(a, b) {
@@ -921,15 +948,22 @@ function agentRow(agent) {
   resume.placeholder = '예: grok --continue';
   resume.value = agent.resumeCommand || '';
   resume.spellcheck = false;
+  const update = el('input', 'cmd update');
+  update.type = 'text';
+  update.placeholder = '예: @google/gemini-cli';
+  update.title = '앱을 켤 때 자동으로 업데이트할 npm 패키지 이름. 비우면 업데이트하지 않습니다.';
+  update.value = agent.updatePackage || '';
+  update.spellcheck = false;
   const remove = el('button', 'pane-close', '×');
   remove.title = '삭제';
   remove.addEventListener('click', () => row.remove());
-  row.append(color, name, command, history, resume, remove);
+  row.append(color, name, command, history, resume, update, remove);
   return row;
 }
 
 function openAgentsModal() {
   $('#agents-rows').replaceChildren(...state.config.agents.map(agentRow));
+  $('#auto-update').checked = state.config.autoUpdate !== false;
   $('#agents-modal').classList.remove('hidden');
 }
 
@@ -945,6 +979,7 @@ async function saveAgents() {
     command: row.querySelector('input.command').value.trim(),
     history: row.querySelector('select.history').value,
     resumeCommand: row.querySelector('input.resume').value.trim(),
+    updatePackage: row.querySelector('input.update').value.trim(),
   }));
   if (!list.length) {
     toast('에이전트가 하나 이상 있어야 합니다.');
@@ -1158,11 +1193,40 @@ async function init() {
       color: PALETTE[count % PALETTE.length],
       history: '',
       resumeCommand: '',
+      updatePackage: '',
     });
     $('#agents-rows').append(row);
     row.querySelector('input.name').focus();
   });
   $('#agents-cancel').addEventListener('click', closeAgentsModal);
+  $('#auto-update').addEventListener('change', async (e) => {
+    const config = await deck.setAutoUpdate(e.target.checked);
+    state.config.autoUpdate = config.autoUpdate;
+  });
+  $('#update-now').addEventListener('click', () => {
+    if (state.config.panes.length) {
+      toast('열려 있는 칸의 CLI는 실행 중이라 업데이트가 실패할 수 있습니다. 확인을 시작합니다…', 0);
+    }
+    runUpdates(true);
+  });
+  deck.onZoomChanged((zoom) => toast(`글자 크기 ${Math.round(zoom * 100)}%`, 1200));
+  // 글자 크기: Ctrl + / Ctrl - 로 화면 전체를 키우고 줄이며, Ctrl 0 으로 되돌린다.
+  // 터미널 칸에 포커스가 있어도 동작하도록 다른 처리보다 먼저(capture) 받는다.
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      let step = null;
+      if (e.key === '=' || e.key === '+') step = 1;
+      else if (e.key === '-' || e.key === '_') step = -1;
+      else if (e.key === '0') step = 0;
+      if (step === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      deck.zoomStep(step);
+    },
+    true,
+  );
   $('#agents-save').addEventListener('click', saveAgents);
 
   $('#send').addEventListener('click', sendPrompt);
@@ -1197,6 +1261,7 @@ async function init() {
 
   // 기록을 먼저 읽어 두면, 실행 시점에 이미 있던 대화와 새로 생긴 대화를 구분할 수 있다.
   renderAgents();
+  await runUpdates(false); // 칸을 띄우기 전에 CLI 새 버전을 설치한다
   await refreshHistory();
   applyConfig(state.config);
 

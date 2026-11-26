@@ -878,7 +878,7 @@ body {
 
 /* 에이전트 관리 */
 .modal-card.narrow {
-  width: min(1000px, 94vw);
+  width: min(1180px, 95vw);
   height: auto;
   max-height: 84vh;
 }
@@ -897,7 +897,7 @@ body {
 .agents-head,
 .agent-row {
   display: grid;
-  grid-template-columns: 38px 130px minmax(0, 1fr) 130px minmax(0, 1fr) 30px;
+  grid-template-columns: 38px 110px minmax(0, 1fr) 120px minmax(0, 1fr) minmax(0, 1fr) 30px;
   gap: 8px;
   align-items: center;
 }
@@ -1663,4 +1663,25 @@ body {
 
 #git-panel {
   grid-column: 3;
+}
+
+.modal-foot {
+  align-items: center;
+}
+
+.foot-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.foot-space {
+  flex: 1;
+}
+
+#toast {
+  white-space: pre-line;
 }

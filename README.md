@@ -33,6 +33,8 @@ npm run pack
 - **결과 넘기기**: `넘기기`를 누르면 그 칸의 마지막 답변(터미널 칸은 드래그해 선택한 부분)이 다른 칸들에 보낼 검토 요청으로 입력창에 채워집니다.
 - **알림**: 창을 보고 있지 않을 때 칸의 출력이 멈추면(완료 또는 입력 대기) Windows 알림으로 알려 줍니다.
 - **패널 접기**: 위쪽 왼쪽 아이콘(또는 Ctrl+B)으로 대화 목록을, 오른쪽 아이콘(또는 Ctrl+Shift+G)으로 Git 패널을 접고 펼칩니다. 목록에서 에이전트 이름을 누르면 그 에이전트의 대화 목록만 접힙니다. 접은 상태는 다음 실행 때도 유지됩니다.
+- **글자 크기**: Ctrl + 와 Ctrl - 로 화면 전체를 키우고 줄이며, Ctrl 0 으로 되돌립니다. 다음 실행 때도 유지됩니다.
+- **CLI 자동 업데이트**: 앱을 켤 때(최대 6시간에 한 번) 에이전트에 적힌 npm 패키지의 새 버전을 확인해, 칸을 띄우기 전에 `npm install -g <패키지>@latest`로 설치합니다. 에이전트 관리 화면에서 끄거나 `지금 확인`으로 바로 돌릴 수 있습니다. npm 전역 설치가 아닌 CLI는 건드리지 않습니다.
 - **Git 패널**: 선택한 칸의 폴더 기준으로 브랜치, 변경 파일, 워크트리, 최근 커밋을 보여 줍니다. 파일을 누르면 diff가 열리고, 거기서 바로 리뷰를 요청할 수 있습니다. 읽기 전용이며 저장소를 변경하지 않습니다.
 
 ## 설정
@@ -56,12 +58,14 @@ npm run pack
 ```
 
 - `history`: 대화 기록을 읽는 방식(`claude`, `codex`, `gemini`, 또는 빈 문자열).
+- `updatePackage`: 자동 업데이트할 npm 패키지 이름(예: `@anthropic-ai/claude-code`, `@openai/codex`, `@google/gemini-cli`). 비우면 업데이트하지 않습니다.
 - `resumeCommand`: 가장 최근 대화를 이어 여는 명령. 목록을 읽을 수 없는 CLI(예: Grok의 `grok --continue`)에서도 쓸 수 있습니다.
 
 ## 구조
 
 - `src/main.js` — 창, 터미널 프로세스(node-pty), Git 조회, 설정 저장
 - `src/chat/` — 채팅 화면용 드라이버. Claude는 `claude -p`의 stream-json 입출력, Codex는 `codex exec --json`을 쓴다. `permission-mcp.js`는 Claude의 권한 요청을 앱으로 넘기는 작은 MCP 서버
+- `src/updater.js` — CLI 자동 업데이트(npm 전역 패키지 버전 비교와 설치)
 - `src/env.js` — CLI에 넘길 환경 변수 정리(다른 Claude 세션 안에서 앱을 띄운 경우 대비)
 - `src/history/` — CLI별 로컬 대화 기록 읽기(읽기 전용)
 - `src/preload.js` — 화면에 노출하는 API

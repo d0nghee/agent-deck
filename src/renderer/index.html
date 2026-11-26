@@ -110,16 +110,22 @@
           <p class="agents-help">
             터미널에서 실행할 CLI를 등록합니다. 명령을 비워 두면 빈 셸이 열립니다. 바꾼 명령은 해당 칸을 새로
             시작하면 적용됩니다. "대화 기록"을 고르면 왼쪽 목록에 그 CLI의 예전 대화가 나오고, "최근 이어 열기
-            명령"은 목록을 읽을 수 없는 CLI에서도 마지막 대화를 이어 열 때 씁니다.
+            명령"은 목록을 읽을 수 없는 CLI에서도 마지막 대화를 이어 열 때 씁니다. "자동 업데이트 패키지"에 npm
+            패키지 이름을 적으면 앱을 켤 때 새 버전을 확인해 설치합니다.
           </p>
           <div class="agents-head">
             <span>색</span><span>이름</span><span>실행 명령</span><span>대화 기록</span
-            ><span>최근 이어 열기 명령</span><span></span>
+            ><span>최근 이어 열기 명령</span><span>자동 업데이트 패키지</span><span></span>
           </div>
           <div id="agents-rows"></div>
           <button id="agents-add" class="btn ghost small">+ 에이전트 추가</button>
         </div>
         <div class="modal-foot">
+          <label class="foot-option" title="앱을 켤 때(최대 6시간에 한 번) 새 버전을 확인해 설치합니다">
+            <input id="auto-update" type="checkbox" /> 앱을 켤 때 CLI 자동 업데이트
+          </label>
+          <button id="update-now" class="btn ghost small">지금 확인</button>
+          <span class="foot-space"></span>
           <button id="agents-cancel" class="btn ghost">취소</button>
           <button id="agents-save" class="btn primary">저장</button>
         </div>

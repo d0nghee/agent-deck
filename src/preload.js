@@ -35,6 +35,12 @@ contextBridge.exposeInMainWorld('deck', {
   onPtyData: (handler) => on('pty:data', handler),
   onPtyExit: (handler) => on('pty:exit', handler),
 
+  runUpdates: (args) => ipcRenderer.invoke('updates:run', args),
+  onUpdateStatus: (handler) => on('updates:status', handler),
+  setAutoUpdate: (enabled) => ipcRenderer.invoke('settings:setAutoUpdate', enabled),
+  zoomStep: (step) => ipcRenderer.invoke('zoom:step', step),
+  onZoomChanged: (handler) => on('zoom:changed', handler),
+
   historyKinds: () => ipcRenderer.invoke('history:kinds'),
   historyAll: () => ipcRenderer.invoke('history:all'),
 

@@ -6,11 +6,13 @@ const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const pty = require('@lydell/node-pty');
 const history = require('./history');
+const { updateAll } = require('./updater');
 const { cliEnv } = require('./env');
 const { createChatManager, CHAT_KINDS, SANDBOXES } = require('./chat');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
+// updatePackage: 자동 업데이트할 npm 패키지 이름. 비어 있으면 업데이트하지 않는다.
 const DEFAULT_AGENTS = [
   {
     id: 'claude',
@@ -19,6 +21,7 @@ const DEFAULT_AGENTS = [
     color: '#d98a5f',
     history: 'claude',
     resumeCommand: 'claude --continue',
+    updatePackage: '@anthropic-ai/claude-code',
   },
   {
     id: 'codex',
@@ -27,6 +30,7 @@ const DEFAULT_AGENTS = [
     color: '#5fb6a8',
     history: 'codex',
     resumeCommand: 'codex resume --last',
+    updatePackage: '@openai/codex',
   },
 ];
 const MAX_RECENT_FOLDERS = 8;
@@ -49,6 +53,14 @@ function configPath() {
 
 function newId(prefix) {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+const UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 자동 업데이트 확인 간격
+
+function clampZoom(value) {
+  const zoom = Number(value);
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(2, Math.max(0.6, Math.round(zoom * 10) / 10));
 }
 
 function isResumeId(value) {
@@ -81,6 +93,8 @@ function cleanAgents(list) {
       item.history === undefined ? (preset ? preset.history : '') : history.kinds[item.history] ? item.history : '';
     const resumeCommand =
       item.resumeCommand === undefined ? (preset ? preset.resumeCommand : '') : String(item.resumeCommand).trim();
+    const updatePackage =
+      item.updatePackage === undefined ? (preset ? preset.updatePackage : '') : String(item.updatePackage).trim();
     result.push({
       id,
       name,
@@ -88,6 +102,7 @@ function cleanAgents(list) {
       color,
       history: historyKind,
       resumeCommand,
+      updatePackage,
     });
   }
   return result;
@@ -157,6 +172,11 @@ function loadConfig() {
     agents,
     panes,
     recentFolders: [...new Set(recentFolders)].slice(0, MAX_RECENT_FOLDERS),
+    // 앱을 켤 때 CLI 새 버전을 확인해 설치할지, 마지막으로 확인한 시각
+    autoUpdate: raw.autoUpdate !== false,
+    lastUpdateCheck: Number(raw.lastUpdateCheck) || 0,
+    // 화면 확대 비율(Ctrl +/-로 조절)
+    zoom: clampZoom(raw.zoom),
   };
 }
 
@@ -480,6 +500,33 @@ function registerIpc() {
     }
   });
 
+  // CLI 자동 업데이트. 화면이 칸을 띄우기 전에 부른다(실행 중인 CLI는 파일을 바꿀 수 없기 때문).
+  // force가 아니면 설정이 켜져 있고 마지막 확인 뒤 일정 시간이 지났을 때만 확인한다.
+  ipcMain.handle('updates:run', async (_e, { force } = {}) => {
+    if (!force && (!config.autoUpdate || Date.now() - config.lastUpdateCheck < UPDATE_INTERVAL_MS)) {
+      return { skipped: true, results: [] };
+    }
+    let results = [];
+    try {
+      results = await updateAll({
+        shell: config.shell,
+        agents: config.agents,
+        onStatus: (text) => send('updates:status', text),
+      });
+    } catch {
+      results = [];
+    }
+    config.lastUpdateCheck = Date.now();
+    saveConfig();
+    return { skipped: false, results };
+  });
+
+  ipcMain.handle('settings:setAutoUpdate', (_e, enabled) => {
+    config.autoUpdate = Boolean(enabled);
+    saveConfig();
+    return config;
+  });
+
   ipcMain.handle('history:kinds', () => history.labels());
   ipcMain.handle('history:all', () => {
     const used = new Set(config.agents.map((agent) => agent.history).filter(Boolean));
@@ -512,6 +559,17 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+  // 글자 크기: Ctrl + / Ctrl - 로 화면 전체를 확대·축소하고 Ctrl 0 으로 되돌린다. 다음 실행 때도 유지한다.
+  const applyZoom = (zoom) => {
+    config.zoom = clampZoom(zoom);
+    win.webContents.setZoomFactor(config.zoom);
+    saveConfig();
+    send('zoom:changed', config.zoom);
+  };
+  win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(config.zoom));
+  ipcMain.removeHandler('zoom:step');
+  ipcMain.handle('zoom:step', (_e, step) => applyZoom(step === 0 ? 1 : config.zoom + (step > 0 ? 0.1 : -0.1)));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.on('closed', () => {
     win = null;
