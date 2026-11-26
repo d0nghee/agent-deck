@@ -332,7 +332,7 @@ function createChatView(handlers) {
         tool.link.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          handlers.onOpenSubagent(event.id);
+          handlers.onOpenSubagent(event.id, event.input || {});
         });
         tool.state.before(tool.link);
       }

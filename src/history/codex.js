@@ -50,7 +50,15 @@ function readSession(file, stat) {
           id: payload.id,
           parentId,
           cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
-          title: toTitle(payload.agent_nickname || spawn.agent_nickname || '하위 에이전트'),
+          // 작업 이름(경로의 끝부분)이 무엇을 하는지 알려 주므로 제목으로 쓰고, 별명은 뒤에 붙인다.
+          title: toTitle(
+            [
+              String(payload.agent_path || spawn.agent_path || '').split('/').filter(Boolean).pop(),
+              payload.agent_nickname || spawn.agent_nickname,
+            ]
+              .filter(Boolean)
+              .join(' · ') || '하위 에이전트',
+          ),
           type: String(payload.agent_path || spawn.agent_path || ''),
           updatedAt: stat.mtimeMs,
         };

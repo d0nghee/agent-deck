@@ -187,8 +187,20 @@ function subTranscript(id, ref) {
   return fs.existsSync(file) ? parseTranscript(file, true) : [];
 }
 
+// 앱이 사용량 확인용으로 보낸 한 번짜리 요청의 기록을 지운다.
+function remove(id) {
+  const file = findFile(id);
+  if (!file) return;
+  try {
+    fs.unlinkSync(file);
+  } catch {
+    // 이미 없거나 지울 수 없으면 둔다
+  }
+}
+
 module.exports = {
   label: 'Claude Code',
+  remove,
   listAll,
   transcript,
   subagents,

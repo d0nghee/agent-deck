@@ -71,6 +71,12 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox
       const lines = (item.items || []).map((todo) => `${todo.completed ? '[x]' : '[ ]'} ${todo.text}`);
       return { type: 'tool', id: item.id, name: 'todo_list', input: {}, status, output: lines.join('\n') };
     }
+    if (item.id && item.type) {
+      // 그 밖의 항목(하위 에이전트 띄우기 등)도 빠뜨리지 않고 카드로 보여 준다.
+      const { id, type, ...rest } = item;
+      const spawns = /spawn/i.test(String(item.tool || '')) || /spawn/i.test(type);
+      return { type: 'tool', id, name: spawns ? 'spawn_agent' : String(item.tool || type), input: rest, status, output: '' };
+    }
     return null;
   }
 

@@ -1983,3 +1983,88 @@ body {
   width: 100%;
   text-align: left;
 }
+
+.sub-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  flex: none;
+}
+
+.sub-strip::-webkit-scrollbar {
+  height: 0;
+}
+
+.sub-strip-label {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: none;
+  margin-right: 2px;
+}
+
+.sub-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 220px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.sub-chip:hover {
+  border-color: var(--accent);
+}
+
+.sub-chip.more {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.sub-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--add);
+  flex: none;
+}
+
+.sub-chip.running .sub-chip-dot {
+  background: var(--warn);
+}
+
+.sub-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.usage-foot .usage-fact {
+  margin-top: 0;
+}
+
+.tool-link:disabled {
+  color: var(--muted);
+  cursor: default;
+}

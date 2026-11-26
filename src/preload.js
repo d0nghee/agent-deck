@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('deck', {
 
   pickImages: () => ipcRenderer.invoke('file:pickImages'),
   pickPaths: (args) => ipcRenderer.invoke('file:pickPaths', args),
+  probeUsage: (agentId) => ipcRenderer.invoke('usage:probe', agentId),
   initialUsage: () => ipcRenderer.invoke('usage:initial'),
 
   subagents: (args) => ipcRenderer.invoke('history:subagents', args),

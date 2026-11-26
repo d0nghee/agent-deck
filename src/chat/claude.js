@@ -8,8 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { resolveCommand, spawnCli, killTree, readJsonLines } = require('./resolve');
 const { cliEnv } = require('../env');
-
-const WINDOW_LABELS = { five_hour: '5시간', seven_day: '주간', seven_day_opus: '주간(Opus)', seven_day_sonnet: '주간(Sonnet)' };
+const { limitsFromEvent } = require('./claude-usage');
 
 function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, pipePath, tempDir, nodePath }) {
   let child = null;
@@ -69,12 +68,7 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
       return;
     }
     if (record.type === 'rate_limit_event' && record.rate_limit_info) {
-      const windows = record.rate_limit_info.unifiedWindows || {};
-      limits = Object.entries(windows).map(([key, info]) => ({
-        label: WINDOW_LABELS[key] || key,
-        usedPercent: Math.round((Number(info.utilization) || 0) * 100),
-        resetsAt: info.resetsAt ? info.resetsAt * 1000 : 0,
-      }));
+      limits = limitsFromEvent(record.rate_limit_info);
       emit({ type: 'usage', usage: { limits } });
       return;
     }

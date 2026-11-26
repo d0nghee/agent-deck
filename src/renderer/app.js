@@ -226,7 +226,9 @@ function createPane(paneId) {
   const titleBox = el('div', 'pane-title');
   titleBox.append(name, folder, sandbox, usageChip, status);
   const actions = el('div', 'pane-actions');
-  actions.append(subButton, handoff, resume, restart, viewToggle, close);
+  actions.append(handoff, resume, restart, viewToggle, close);
+  // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
+  const subStrip = el('div', 'sub-strip hidden');
   head.append(titleBox, actions);
 
   const pane = {
@@ -238,6 +240,7 @@ function createPane(paneId) {
     sandbox,
     viewToggle,
     subButton,
+    subStrip,
     subs: [], // 이 대화가 띄운 하위 에이전트
     usageChip,
     status,
@@ -261,9 +264,9 @@ function createPane(paneId) {
     pane.chat = createChatView({
       onPermission: (requestId, allow) => deck.answerPermission({ requestId, allow }),
       onInterrupt: () => deck.interruptChat(paneId),
-      onOpenSubagent: (toolUseId) => openSubagentByTool(pane, toolUseId),
+      onOpenSubagent: (toolUseId, input) => openSubagentByTool(pane, toolUseId, input),
     });
-    root.append(head, pane.chat.root);
+    root.append(head, subStrip, pane.chat.root);
   } else {
     // 여백은 바깥 상자에 두고, 터미널 크기는 여백 없는 안쪽 상자 기준으로 맞춘다.
     const termBox = el('div', 'pane-term');
@@ -632,8 +635,29 @@ async function refreshSubs(pane) {
     list.sort((a, b) => a.updatedAt - b.updatedAt);
   }
   pane.subs = list;
-  pane.subButton.textContent = `하위 에이전트 ${list.length}`;
-  pane.subButton.classList.toggle('hidden', !list.length);
+  renderSubStrip(pane);
+}
+
+const SUB_STRIP_MAX = 5; // 줄에 바로 보여 줄 개수. 나머지는 '전체' 버튼의 목록에서 고른다.
+
+function renderSubStrip(pane) {
+  const list = pane.subs;
+  pane.subStrip.replaceChildren();
+  pane.subStrip.classList.toggle('hidden', !list.length);
+  if (!list.length) return;
+  pane.subStrip.append(el('span', 'sub-strip-label', `하위 에이전트 ${list.length}`));
+  for (const sub of [...list].reverse().slice(0, SUB_STRIP_MAX)) {
+    const chip = el('button', `sub-chip ${sub.finished ? '' : 'running'}`);
+    chip.title = [sub.title, sub.type, sub.finished ? relativeTime(sub.updatedAt) : '진행 중'].filter(Boolean).join('\n');
+    chip.append(el('span', 'sub-chip-dot'), el('span', 'sub-chip-text', sub.title));
+    chip.addEventListener('click', () => openSubagent(pane, sub));
+    pane.subStrip.append(chip);
+  }
+  if (list.length > SUB_STRIP_MAX) {
+    pane.subButton.textContent = `전체 ${list.length}개`;
+    pane.subButton.className = 'sub-chip more';
+    pane.subStrip.append(pane.subButton);
+  }
 }
 
 async function openSubagent(pane, sub) {
@@ -660,11 +684,15 @@ async function openSubagent(pane, sub) {
 }
 
 // 채팅의 '하위 에이전트' 도구 카드에서 "대화 보기"를 눌렀을 때
-async function openSubagentByTool(pane, toolUseId) {
-  let sub = pane.subs.find((item) => item.toolUseId === toolUseId);
+async function openSubagentByTool(pane, toolUseId, input = {}) {
+  // Claude는 도구 호출 ID로, Codex는 작업 이름(하위 스레드 경로의 끝부분)으로 짝을 찾는다.
+  const task = String(input.task_name || input.name || '');
+  const match = (item) =>
+    (toolUseId && item.toolUseId === toolUseId) || (task && item.type && item.type.split('/').pop() === task);
+  let sub = pane.subs.find(match);
   if (!sub) {
     await refreshSubs(pane);
-    sub = pane.subs.find((item) => item.toolUseId === toolUseId);
+    sub = pane.subs.find(match);
   }
   if (sub) openSubagent(pane, sub);
   else toast('이 하위 에이전트의 기록을 찾지 못했습니다. 아직 시작 전이거나 기록이 남지 않은 실행입니다.');
@@ -780,6 +808,26 @@ function showUsage(agentId, paneId, anchor, pinned = false) {
   if (meta) facts.push(meta);
   for (const fact of facts) pop.append(el('div', 'usage-fact', fact));
 
+  const stored = state.agentLimits[agentId];
+  const foot = el('div', 'usage-foot');
+  foot.append(el('span', 'usage-fact', stored && stored.at ? `${relativeTime(stored.at)} 기준` : ''));
+  if (agent.history === 'claude' || agent.history === 'codex') {
+    const refresh = el('button', 'tool-link', '지금 확인');
+    refresh.title =
+      agent.history === 'claude'
+        ? 'Claude에 가장 작은 요청을 한 번 보내 최신 사용률을 받아 옵니다'
+        : 'Codex 기록에서 최신 사용률을 다시 읽습니다';
+    refresh.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      refresh.disabled = true;
+      refresh.textContent = '확인 중…';
+      await fetchLimits(agent, true);
+      if (!$('#usage-pop').classList.contains('hidden')) showUsage(agentId, paneId, anchor, usagePinned);
+    });
+    foot.append(refresh);
+  }
+  pop.append(foot);
+
   pop.classList.remove('hidden');
   const rect = anchor.getBoundingClientRect();
   const width = pop.offsetWidth;
@@ -807,6 +855,41 @@ function renderUsageChip(pane) {
   const visible = Boolean(pane.chat) && percent !== null && percent !== undefined;
   pane.usageChip.classList.toggle('hidden', !visible);
   if (visible) pane.usageChip.append(usageRing(percent));
+}
+
+const LIMITS_STALE_MS = 6 * 60 * 60 * 1000; // 이보다 오래된 Claude 사용률은 앱을 켤 때 새로 받아 온다
+const limitFetches = new Map(); // agentId -> 진행 중인 확인
+
+function storeAgentLimits(agentId, found) {
+  if (!found || !found.limits || !found.limits.length) return;
+  state.agentLimits[agentId] = { limits: found.limits, plan: found.plan || '', at: found.at || Date.now() };
+  localStorage.setItem('agentLimits', JSON.stringify(state.agentLimits));
+  for (const pane of state.panes.values()) renderUsageChip(pane);
+  renderAgents();
+}
+
+// 에이전트의 한도 사용률을 가져온다. Codex는 기록 파일에서 읽고, Claude는 작은 요청을 한 번 보낸다.
+// force가 아니면 Claude는 값이 없거나 오래됐을 때만 요청한다.
+function fetchLimits(agent, force) {
+  if (limitFetches.has(agent.id)) return limitFetches.get(agent.id);
+  const job = (async () => {
+    try {
+      if (agent.history === 'codex') {
+        const initial = await deck.initialUsage();
+        storeAgentLimits(agent.id, initial.codex);
+      } else if (agent.history === 'claude') {
+        const known = state.agentLimits[agent.id];
+        if (!force && known && Date.now() - known.at < LIMITS_STALE_MS) return;
+        storeAgentLimits(agent.id, await deck.probeUsage(agent.id));
+      }
+    } catch {
+      // 받아 오지 못해도 앱 사용에는 지장이 없다
+    } finally {
+      limitFetches.delete(agent.id);
+    }
+  })();
+  limitFetches.set(agent.id, job);
+  return job;
 }
 
 function recordUsage(paneId, usage) {
@@ -1812,15 +1895,10 @@ async function init() {
   $('#toggle-git').classList.toggle('active', state.gitOpen);
 
   // 기록을 먼저 읽어 두면, 실행 시점에 이미 있던 대화와 새로 생긴 대화를 구분할 수 있다.
-  try {
-    const initial = await deck.initialUsage();
-    for (const agent of state.config.agents) {
-      const found = initial[agent.history];
-      const known = state.agentLimits[agent.id];
-      if (found && (!known || found.at > known.at)) state.agentLimits[agent.id] = found;
-    }
-  } catch {
-    // 사용량을 읽지 못해도 앱 사용에는 지장이 없다
+  // 사용률 미리 받아 두기: Codex는 기록 파일에서 바로 읽고, Claude는 뒤에서 조용히 확인한다(화면을 막지 않는다).
+  for (const agent of state.config.agents) {
+    if (agent.history === 'codex') await fetchLimits(agent, false);
+    else if (agent.history === 'claude' && agent.command) fetchLimits(agent, false);
   }
   renderAgents();
   await runUpdates(false); // 칸을 띄우기 전에 CLI 새 버전을 설치한다

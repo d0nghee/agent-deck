@@ -7,6 +7,7 @@ const { execFile } = require('node:child_process');
 const pty = require('@lydell/node-pty');
 const history = require('./history');
 const { updateAll } = require('./updater');
+const { probeClaudeLimits } = require('./chat/claude-usage');
 const { cliEnv } = require('./env');
 const { createChatManager, CHAT_KINDS, SANDBOXES } = require('./chat');
 
@@ -602,6 +603,22 @@ function registerIpc() {
       // 읽지 못하면 비워 둔다
     }
     return result;
+  });
+
+  // Claude의 한도 사용률을 가장 작은 요청 한 번으로 받아 온다(값이 없거나 오래됐을 때만 화면이 부른다).
+  ipcMain.handle('usage:probe', async (_e, agentId) => {
+    const agent = config.agents.find((a) => a.id === agentId);
+    if (!agent || agent.history !== 'claude' || !agent.command) return null;
+    try {
+      return await probeClaudeLimits({
+        shell: config.shell,
+        command: agent.command,
+        cwd: path.join(app.getPath('userData'), 'usage-probe'),
+        removeSession: (id) => history.kinds.claude.remove(id),
+      });
+    } catch {
+      return null;
+    }
   });
 
   ipcMain.handle('history:subagents', (_e, { kind, id }) => (isResumeId(id) ? history.subagents(kind, id) : []));
