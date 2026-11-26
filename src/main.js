@@ -34,6 +34,7 @@ const DEFAULT_AGENTS = [
   },
 ];
 const MAX_RECENT_FOLDERS = 8;
+const APP_ID = 'local.agent-deck'; // Windows가 이 앱의 창과 알림을 묶는 이름
 
 // 설정 구조
 //   shell: 각 CLI를 띄우는 셸. PowerShell 프로필(fnm 등)이 PATH를 잡아 주도록 셸을 거쳐 실행한다.
@@ -557,6 +558,17 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  // 앱 ID를 직접 정하면(알림에 필요) Windows는 "이 창을 다시 띄우는 방법"을 모르게 되어
+  // 작업 표시줄에 고정하는 메뉴를 숨긴다. exe로 실행할 때는 다시 띄울 명령을 알려 고정할 수 있게 한다.
+  if (app.isPackaged) {
+    win.setAppDetails({
+      appId: APP_ID,
+      appIconPath: process.execPath,
+      appIconIndex: 0,
+      relaunchCommand: `"${process.execPath}"`,
+      relaunchDisplayName: 'Agent Deck',
+    });
+  }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
@@ -576,7 +588,7 @@ function createWindow() {
   });
 }
 
-app.setAppUserModelId('local.agent-deck');
+app.setAppUserModelId(APP_ID);
 
 app.whenReady().then(() => {
   config = loadConfig();
