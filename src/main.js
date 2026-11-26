@@ -27,18 +27,17 @@ const DEFAULT_AGENTS = [
     resumeCommand: 'codex resume --last',
   },
 ];
-const DEFAULT_CONFIG = {
-  // 각 CLI는 셸을 거쳐 실행한다. PowerShell 프로필(fnm 등)이 PATH를 잡아 주기 때문이다.
-  shell: 'powershell.exe',
-  // 쓸 수 있는 에이전트 목록. command가 비어 있으면 빈 셸만 띄운다.
-  agents: DEFAULT_AGENTS,
-  sessions: [],
-  activeId: null,
-};
+const MAX_RECENT_FOLDERS = 8;
 
+// 설정 구조
+//   shell: 각 CLI를 띄우는 셸. PowerShell 프로필(fnm 등)이 PATH를 잡아 주도록 셸을 거쳐 실행한다.
+//   agents: 쓸 수 있는 에이전트 목록. command가 비어 있으면 빈 셸만 띄운다.
+//   panes: 열려 있는 터미널 칸. 칸마다 에이전트와 작업 폴더를 따로 갖는다.
+//          conversationId가 있으면 앱을 다시 켤 때 그 대화를 이어 연다.
+//   recentFolders: 최근에 쓴 폴더(새 대화의 기본 폴더 후보).
 let win = null;
 let config = null;
-const ptys = new Map(); // key: `${sessionId}:${paneId}`
+const ptys = new Map(); // key: paneId
 
 function configPath() {
   return path.join(app.getPath('userData'), 'config.json');
@@ -46,6 +45,18 @@ function configPath() {
 
 function newId(prefix) {
   return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function isResumeId(value) {
+  return typeof value === 'string' && /^[0-9a-zA-Z_-]{8,80}$/.test(value);
+}
+
+function isDirectory(dir) {
+  try {
+    return typeof dir === 'string' && dir !== '' && fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function cleanAgents(list) {
@@ -78,8 +89,22 @@ function cleanAgents(list) {
   return result;
 }
 
-function defaultPanes(agents) {
-  return agents.slice(0, 2).map((agent) => ({ id: newId('p'), agentId: agent.id }));
+function cleanPanes(list, agentIds) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    if (!item || typeof item.cwd !== 'string' || !item.cwd || !agentIds.has(item.agentId)) continue;
+    let id = typeof item.id === 'string' && item.id && !seen.has(item.id) ? item.id : newId('p');
+    seen.add(id);
+    result.push({
+      id,
+      agentId: item.agentId,
+      cwd: item.cwd,
+      conversationId: isResumeId(item.conversationId) ? item.conversationId : null,
+    });
+  }
+  return result;
 }
 
 function loadConfig() {
@@ -87,32 +112,40 @@ function loadConfig() {
   try {
     raw = JSON.parse(fs.readFileSync(configPath(), 'utf8'));
   } catch {
-    return structuredClone(DEFAULT_CONFIG);
+    raw = {};
   }
   let agents = cleanAgents(raw.agents);
   if (!agents.length) {
-    // 예전 형식(commands: { claude, codex })에서 넘어오는 경우
     agents = DEFAULT_AGENTS.map((agent) => ({
       ...agent,
-      command: (raw.commands && raw.commands[agent.id]) || agent.command,
+      command: (raw.commands && raw.commands[agent.id]) || agent.command, // 아주 예전 형식
     }));
   }
-  const ids = new Set(agents.map((a) => a.id));
-  const sessions = (Array.isArray(raw.sessions) ? raw.sessions : [])
-    .filter((s) => s && typeof s.id === 'string' && typeof s.cwd === 'string')
-    .map((s) => ({
-      id: s.id,
-      name: s.name || path.basename(s.cwd) || s.cwd,
-      cwd: s.cwd,
-      panes: Array.isArray(s.panes)
-        ? s.panes.filter((p) => p && typeof p.id === 'string' && ids.has(p.agentId))
-        : defaultPanes(agents),
-    }));
+  const agentIds = new Set(agents.map((a) => a.id));
+
+  let panes;
+  let recentFolders = Array.isArray(raw.recentFolders) ? raw.recentFolders.filter((f) => typeof f === 'string') : [];
+  if (Array.isArray(raw.panes)) {
+    panes = cleanPanes(raw.panes, agentIds);
+  } else {
+    // 예전 형식(폴더별 세션)에서 넘어오는 경우: 보고 있던 세션의 칸만 옮기고, 나머지 폴더는 최근 폴더로 남긴다.
+    const sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).filter((s) => s && typeof s.cwd === 'string');
+    const active = sessions.find((s) => s.id === raw.activeId) || sessions[0];
+    panes = active
+      ? cleanPanes(
+          (Array.isArray(active.panes) ? active.panes : agents.slice(0, 2).map((a) => ({ agentId: a.id }))).map(
+            (p) => ({ ...p, cwd: active.cwd }),
+          ),
+          agentIds,
+        )
+      : [];
+    recentFolders = [...(active ? [active.cwd] : []), ...sessions.map((s) => s.cwd), ...recentFolders];
+  }
   return {
-    shell: typeof raw.shell === 'string' && raw.shell ? raw.shell : DEFAULT_CONFIG.shell,
+    shell: typeof raw.shell === 'string' && raw.shell ? raw.shell : 'powershell.exe',
     agents,
-    sessions,
-    activeId: raw.activeId ?? null,
+    panes,
+    recentFolders: [...new Set(recentFolders)].slice(0, MAX_RECENT_FOLDERS),
   };
 }
 
@@ -121,16 +154,27 @@ function saveConfig() {
   fs.writeFileSync(configPath(), JSON.stringify(config, null, 2), 'utf8');
 }
 
+function rememberFolder(cwd) {
+  const rest = config.recentFolders.filter((f) => path.resolve(f).toLowerCase() !== path.resolve(cwd).toLowerCase());
+  config.recentFolders = [cwd, ...rest].slice(0, MAX_RECENT_FOLDERS);
+}
+
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+function findPane(paneId) {
+  const pane = config.panes.find((p) => p.id === paneId);
+  if (!pane) throw new Error('터미널 칸을 찾을 수 없습니다.');
+  return pane;
+}
+
 // ---------- 터미널(PTY) ----------
 
-function killPty(key) {
-  const entry = ptys.get(key);
+function killPty(paneId) {
+  const entry = ptys.get(paneId);
   if (!entry) return;
-  ptys.delete(key);
+  ptys.delete(paneId);
   try {
     entry.proc.kill();
   } catch {
@@ -138,31 +182,19 @@ function killPty(key) {
   }
 }
 
-function killSessionPtys(sessionId) {
-  for (const key of [...ptys.keys()]) {
-    if (key.startsWith(`${sessionId}:`)) killPty(key);
-  }
-}
-
 // resumeId: 그 대화를 이어 연다. resumeLatest: 가장 최근 대화를 이어 연다. 둘 다 없으면 새로 시작.
-function startPty({ sessionId, paneId, cols, rows, resumeId, resumeLatest }) {
-  const session = config.sessions.find((s) => s.id === sessionId);
-  if (!session) throw new Error('세션을 찾을 수 없습니다.');
-  const pane = session.panes.find((p) => p.id === paneId);
-  if (!pane) throw new Error('터미널 칸을 찾을 수 없습니다.');
+function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
+  const pane = findPane(paneId);
   const agent = config.agents.find((a) => a.id === pane.agentId);
   if (!agent) throw new Error('이 칸의 에이전트가 목록에서 삭제되었습니다.');
-  if (!fs.existsSync(session.cwd)) throw new Error(`폴더가 없습니다: ${session.cwd}`);
+  if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
 
-  const key = `${sessionId}:${paneId}`;
-  killPty(key);
+  killPty(paneId);
 
   let command = agent.command;
   if (resumeId) {
     // 대화 ID는 셸 명령에 들어가므로 형식을 엄격히 확인한다.
-    if (typeof resumeId !== 'string' || !/^[0-9a-zA-Z_-]{8,80}$/.test(resumeId)) {
-      throw new Error('대화 ID 형식이 올바르지 않습니다.');
-    }
+    if (!isResumeId(resumeId)) throw new Error('대화 ID 형식이 올바르지 않습니다.');
     const provider = history.kinds[agent.history];
     if (!command || !provider) throw new Error('이 에이전트는 대화를 골라 여는 기능을 지원하지 않습니다.');
     command = provider.resume(command, resumeId);
@@ -170,24 +202,30 @@ function startPty({ sessionId, paneId, cols, rows, resumeId, resumeLatest }) {
     if (!agent.resumeCommand) throw new Error('이 에이전트에는 이어 열기 명령이 설정되어 있지 않습니다.');
     command = agent.resumeCommand;
   }
+  const conversationId = resumeId || null;
+  if (pane.conversationId !== conversationId) {
+    pane.conversationId = conversationId;
+    saveConfig();
+  }
+
   const args = command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo'];
   const proc = pty.spawn(config.shell, args, {
     name: 'xterm-256color',
     cols: Math.max(20, cols || 80),
     rows: Math.max(5, rows || 24),
-    cwd: session.cwd,
+    cwd: pane.cwd,
     env: process.env,
   });
   const entry = { proc };
-  ptys.set(key, entry);
+  ptys.set(paneId, entry);
 
   proc.onData((data) => {
-    if (ptys.get(key) === entry) send('pty:data', { sessionId, paneId, data });
+    if (ptys.get(paneId) === entry) send('pty:data', { paneId, data });
   });
   proc.onExit(({ exitCode }) => {
-    if (ptys.get(key) === entry) {
-      ptys.delete(key);
-      send('pty:exit', { sessionId, paneId, exitCode });
+    if (ptys.get(paneId) === entry) {
+      ptys.delete(paneId);
+      send('pty:exit', { paneId, exitCode });
     }
   });
   return true;
@@ -252,6 +290,7 @@ function parseWorktrees(raw) {
 }
 
 async function gitOverview(cwd) {
+  if (!isDirectory(cwd)) return { repo: false };
   const inside = await git(cwd, ['rev-parse', '--show-toplevel']);
   if (!inside.ok) return { repo: false };
   const [status, log, worktrees] = await Promise.all([
@@ -293,49 +332,50 @@ async function gitDiff(cwd, file, untracked) {
 function registerIpc() {
   ipcMain.handle('config:get', () => config);
 
-  ipcMain.handle('session:add', async () => {
+  ipcMain.handle('folder:pick', async (_e, startPath) => {
     const picked = await dialog.showOpenDialog(win, {
-      title: '프로젝트 폴더 선택',
+      title: '작업 폴더 선택',
+      defaultPath: isDirectory(startPath) ? startPath : undefined,
       properties: ['openDirectory'],
     });
-    if (picked.canceled || !picked.filePaths[0]) return null;
-    return addSession(picked.filePaths[0]);
+    return picked.canceled || !picked.filePaths[0] ? null : picked.filePaths[0];
   });
+  ipcMain.handle('folder:exists', (_e, dir) => isDirectory(dir));
 
-  ipcMain.handle('session:addPath', (_e, cwd) => {
-    if (typeof cwd !== 'string' || !fs.existsSync(cwd)) throw new Error('폴더가 없습니다.');
-    return addSession(cwd);
-  });
-
-  ipcMain.handle('session:remove', (_e, sessionId) => {
-    killSessionPtys(sessionId);
-    config.sessions = config.sessions.filter((s) => s.id !== sessionId);
-    if (config.activeId === sessionId) config.activeId = config.sessions[0]?.id ?? null;
-    saveConfig();
-    return config;
-  });
-
-  ipcMain.handle('session:setActive', (_e, sessionId) => {
-    config.activeId = sessionId;
-    saveConfig();
-  });
-
-  ipcMain.handle('pane:add', (_e, { sessionId, agentId }) => {
-    const session = config.sessions.find((s) => s.id === sessionId);
-    if (!session) throw new Error('세션을 찾을 수 없습니다.');
+  ipcMain.handle('pane:add', (_e, { agentId, cwd }) => {
     if (!config.agents.some((a) => a.id === agentId)) throw new Error('에이전트를 찾을 수 없습니다.');
-    session.panes.push({ id: newId('p'), agentId });
+    if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
+    const pane = { id: newId('p'), agentId, cwd, conversationId: null };
+    config.panes.push(pane);
+    rememberFolder(cwd);
+    saveConfig();
+    return { config, paneId: pane.id };
+  });
+
+  ipcMain.handle('pane:remove', (_e, paneId) => {
+    killPty(paneId);
+    config.panes = config.panes.filter((p) => p.id !== paneId);
     saveConfig();
     return config;
   });
 
-  ipcMain.handle('pane:remove', (_e, { sessionId, paneId }) => {
-    const session = config.sessions.find((s) => s.id === sessionId);
-    if (!session) throw new Error('세션을 찾을 수 없습니다.');
-    killPty(`${sessionId}:${paneId}`);
-    session.panes = session.panes.filter((p) => p.id !== paneId);
+  // 칸의 작업 폴더를 바꾼다. 실행 중인 CLI는 화면 쪽에서 새 폴더로 다시 띄운다.
+  ipcMain.handle('pane:setCwd', (_e, { paneId, cwd }) => {
+    const pane = findPane(paneId);
+    if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
+    killPty(paneId);
+    pane.cwd = cwd;
+    pane.conversationId = null;
+    rememberFolder(cwd);
     saveConfig();
     return config;
+  });
+
+  // 새로 시작한 대화의 ID를 나중에 알아냈을 때 기록해 둔다(다음 실행 때 이어 열기 위해).
+  ipcMain.handle('pane:setConversation', (_e, { paneId, conversationId }) => {
+    const pane = findPane(paneId);
+    pane.conversationId = isResumeId(conversationId) ? conversationId : null;
+    saveConfig();
   });
 
   ipcMain.handle('agents:save', (_e, list) => {
@@ -343,23 +383,21 @@ function registerIpc() {
     if (!agents.length) throw new Error('에이전트가 하나 이상 있어야 합니다.');
     const ids = new Set(agents.map((a) => a.id));
     // 삭제된 에이전트를 쓰던 칸은 함께 닫는다.
-    for (const session of config.sessions) {
-      for (const pane of session.panes) {
-        if (!ids.has(pane.agentId)) killPty(`${session.id}:${pane.id}`);
-      }
-      session.panes = session.panes.filter((p) => ids.has(p.agentId));
+    for (const pane of config.panes) {
+      if (!ids.has(pane.agentId)) killPty(pane.id);
     }
+    config.panes = config.panes.filter((p) => ids.has(p.agentId));
     config.agents = agents;
     saveConfig();
     return config;
   });
 
   ipcMain.handle('pty:start', (_e, args) => startPty(args));
-  ipcMain.on('pty:write', (_e, { sessionId, paneId, data }) => {
-    ptys.get(`${sessionId}:${paneId}`)?.proc.write(data);
+  ipcMain.on('pty:write', (_e, { paneId, data }) => {
+    ptys.get(paneId)?.proc.write(data);
   });
-  ipcMain.on('pty:resize', (_e, { sessionId, paneId, cols, rows }) => {
-    const entry = ptys.get(`${sessionId}:${paneId}`);
+  ipcMain.on('pty:resize', (_e, { paneId, cols, rows }) => {
+    const entry = ptys.get(paneId);
     if (!entry || !(cols > 1) || !(rows > 1)) return;
     try {
       entry.proc.resize(cols, rows);
@@ -369,40 +407,16 @@ function registerIpc() {
   });
 
   ipcMain.handle('history:kinds', () => history.labels());
-  ipcMain.handle('history:list', (_e, cwd) => {
-    if (typeof cwd !== 'string' || !cwd) return [];
+  ipcMain.handle('history:all', () => {
     const used = new Set(config.agents.map((agent) => agent.history).filter(Boolean));
-    return [...used]
-      .flatMap((kind) => history.list(kind, cwd))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    return [...used].flatMap((kind) => history.listAll(kind));
   });
 
   ipcMain.handle('git:overview', (_e, cwd) => gitOverview(cwd));
   ipcMain.handle('git:diff', (_e, { cwd, file, untracked }) => gitDiff(cwd, file, untracked));
 
-  ipcMain.handle('clipboard:read', () => clipboard.readText());
   ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(String(text ?? '')));
-  ipcMain.handle('shell:openFolder', (_e, cwd) => shell.openPath(cwd));
-  ipcMain.handle('window:isFocused', () => Boolean(win && win.isFocused()));
-}
-
-function addSession(cwd) {
-  const existing = config.sessions.find((s) => path.resolve(s.cwd) === path.resolve(cwd));
-  if (existing) {
-    config.activeId = existing.id;
-    saveConfig();
-    return { config, session: existing };
-  }
-  const session = {
-    id: newId('s'),
-    name: path.basename(cwd) || cwd,
-    cwd,
-    panes: defaultPanes(config.agents),
-  };
-  config.sessions.push(session);
-  config.activeId = session.id;
-  saveConfig();
-  return { config, session };
+  ipcMain.handle('shell:openFolder', (_e, cwd) => (isDirectory(cwd) ? shell.openPath(cwd) : ''));
 }
 
 // ---------- 앱 ----------
@@ -434,12 +448,12 @@ app.setAppUserModelId('local.agent-deck');
 
 app.whenReady().then(() => {
   config = loadConfig();
-  saveConfig(); // 예전 형식에서 옮겨 온 내용을 바로 저장해 칸 id를 고정한다
+  saveConfig(); // 예전 형식에서 옮겨 온 내용을 바로 저장한다
   registerIpc();
   createWindow();
 });
 
 app.on('window-all-closed', () => {
-  for (const key of [...ptys.keys()]) killPty(key);
+  for (const paneId of [...ptys.keys()]) killPty(paneId);
   app.quit();
 });

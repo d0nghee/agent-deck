@@ -4,6 +4,7 @@
 const IDLE_MS = 4000; // 출력이 이만큼 멈추면 "완료 또는 입력 대기"로 본다
 const GIT_POLL_MS = 5000;
 const HISTORY_POLL_MS = 15000;
+const HISTORY_COLLAPSED = 8; // 에이전트마다 기본으로 보여 줄 대화 수
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, className, text) => {
@@ -15,14 +16,16 @@ const el = (tag, className, text) => {
 
 const state = {
   config: null,
-  activeId: null,
-  views: new Map(), // sessionId -> view
+  panes: new Map(), // paneId -> 화면 쪽 칸 상태
+  targets: new Set(), // 입력창에서 고른 칸
+  focusedId: null, // 마지막으로 선택한 칸. 위쪽 제목과 Git 패널이 이 칸의 폴더를 따른다.
+  pendingResume: new Map(), // 새로 만든 칸이 처음 실행될 때 이어 열 대화 ID
+  historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
+  history: null, // 모든 폴더의 예전 대화 [{ kind, id, title, cwd, updatedAt }]. 아직 못 읽었으면 null
+  expanded: new Set(), // 대화 목록을 모두 펼친 에이전트
   gitOpen: false,
   gitSnapshot: '',
-  diffFile: null,
-  historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
-  history: [], // 현재 폴더의 예전 대화 [{ kind, id, title, updatedAt }]
-  historySnapshot: '',
+  diff: null, // { cwd, file }
 };
 
 // ---------- 공통 ----------
@@ -33,32 +36,50 @@ function toast(message) {
   node.textContent = message;
   node.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.add('hidden'), 2600);
+  toastTimer = setTimeout(() => node.classList.add('hidden'), 3000);
 }
 
-function sessionById(id) {
-  return state.config.sessions.find((s) => s.id === id) || null;
+function samePath(a, b) {
+  const clean = (p) =>
+    String(p ?? '')
+      .replace(/\//g, '\\')
+      .replace(/\\+$/, '')
+      .toLowerCase();
+  return clean(a) === clean(b);
 }
 
-function activeSession() {
-  return sessionById(state.activeId);
-}
-
-function activeView() {
-  return state.views.get(state.activeId) || null;
+function baseName(dir) {
+  const parts = String(dir ?? '')
+    .split(/[\\/]/)
+    .filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
 }
 
 function agentOf(agentId) {
-  return state.config.agents.find((a) => a.id === agentId) || { id: agentId, name: '(삭제됨)', color: '#8b93a1' };
+  return (
+    state.config.agents.find((a) => a.id === agentId) || {
+      id: agentId,
+      name: '(삭제됨)',
+      color: '#8b93a1',
+      history: '',
+      resumeCommand: '',
+    }
+  );
 }
 
-// 같은 에이전트를 여러 칸에 띄우면 "Claude 2"처럼 번호를 붙인다.
-function paneLabel(session, paneId) {
-  const entry = session.panes.find((p) => p.id === paneId);
+// 설정에 저장된 칸 정보({ id, agentId, cwd, conversationId })
+function entryOf(paneId) {
+  return state.config.panes.find((p) => p.id === paneId) || null;
+}
+
+// "Claude · hehehe"처럼 에이전트와 폴더로 칸을 부른다. 같은 이름이 여럿이면 번호를 붙인다.
+function paneLabel(paneId) {
+  const entry = entryOf(paneId);
   if (!entry) return '';
-  const agent = agentOf(entry.agentId);
-  const same = session.panes.filter((p) => p.agentId === entry.agentId);
-  return same.length > 1 ? `${agent.name} ${same.indexOf(entry) + 1}` : agent.name;
+  const base = (p) => `${agentOf(p.agentId).name} · ${baseName(p.cwd)}`;
+  const label = base(entry);
+  const same = state.config.panes.filter((p) => base(p) === label);
+  return same.length > 1 ? `${label} ${same.indexOf(entry) + 1}` : label;
 }
 
 function swatch(color) {
@@ -67,81 +88,68 @@ function swatch(color) {
   return node;
 }
 
-// 설정이 바뀌면(칸 추가·삭제, 에이전트 수정) 열려 있는 화면을 새 설정에 맞춘다.
+function relativeTime(ms) {
+  const minutes = Math.round((Date.now() - ms) / 60000);
+  if (minutes < 1) return '방금';
+  if (minutes < 60) return `${minutes}분 전`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}시간 전`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days}일 전`;
+  return new Date(ms).toLocaleDateString('ko-KR');
+}
+
+// 설정이 바뀌면(칸 추가·삭제, 폴더 변경, 에이전트 수정) 화면을 새 설정에 맞춘다.
 function applyConfig(config) {
   state.config = config;
-  for (const [id, view] of [...state.views]) {
-    const session = sessionById(id);
-    if (session) syncView(view, session);
-    else destroyView(view);
-  }
-  renderSessions();
+  syncPanes();
+  renderAgents();
   renderTargets();
-  renderHistory();
+  renderFocus();
 }
 
-// ---------- 세션 목록 ----------
+// ---------- 작은 메뉴 ----------
 
-function sessionDotClass(view) {
-  if (!view) return '';
-  const panes = [...view.panes.values()];
-  if (panes.some((p) => p.attention)) return 'attention';
-  if (panes.some((p) => p.busy)) return 'busy';
-  return '';
+function closeMenu() {
+  $('#menu').classList.add('hidden');
 }
 
-function renderSessions() {
-  const list = $('#session-list');
-  list.replaceChildren();
-  for (const session of state.config.sessions) {
-    const li = el('li', session.id === state.activeId ? 'active' : '');
-    li.title = session.cwd;
-    const dot = el('span', `s-dot ${sessionDotClass(state.views.get(session.id))}`);
-    const name = el('span', 's-name', session.name);
-    const close = el('button', 's-close', '×');
-    close.title = '세션 닫기';
-    close.addEventListener('click', (e) => {
-      e.stopPropagation();
-      removeSession(session);
+// items: [{ label, sub, onClick }] 또는 구분선을 뜻하는 null
+function showMenu(anchor, items) {
+  const menu = $('#menu');
+  menu.replaceChildren();
+  for (const item of items) {
+    if (!item) {
+      menu.append(el('div', 'menu-sep'));
+      continue;
+    }
+    const button = el('button', 'menu-item');
+    const text = el('div', 'menu-text');
+    text.append(el('div', '', item.label));
+    if (item.sub) text.append(el('div', 'menu-sub', item.sub));
+    button.append(text);
+    button.addEventListener('click', () => {
+      closeMenu();
+      item.onClick();
     });
-    li.append(dot, name, close);
-    li.addEventListener('click', () => activate(session.id));
-    list.append(li);
+    menu.append(button);
   }
-
-  const has = state.config.sessions.length > 0;
-  $('#empty-state').classList.toggle('hidden', has);
-  $('#composer').classList.toggle('hidden', !has);
-  $('#add-pane').classList.toggle('hidden', !has);
-  const session = activeSession();
-  $('#session-name').textContent = session ? session.name : '세션 없음';
-  $('#session-path').textContent = session ? session.cwd : '';
-}
-
-async function addSession() {
-  const result = await deck.addSession();
-  if (!result) return;
-  applyConfig(result.config);
-  activate(result.session.id);
-}
-
-async function removeSession(session) {
-  if (!window.confirm(`"${session.name}" 세션을 닫을까요?\n이 세션에서 실행 중인 CLI가 모두 종료됩니다.`)) return;
-  const config = await deck.removeSession(session.id);
-  state.activeId = null;
-  applyConfig(config);
-  if (config.activeId) activate(config.activeId);
-  else renderGit(null);
+  menu.classList.remove('hidden');
+  const rect = anchor.getBoundingClientRect();
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8))}px`;
 }
 
 // ---------- 터미널 칸 ----------
 
-function createPane(view, paneId) {
-  const sessionId = view.session.id;
+function createPane(paneId) {
   const root = el('div', 'pane');
 
   const head = el('div', 'pane-head');
   const name = el('span', 'pane-name');
+  const folder = el('button', 'pane-folder');
   const status = el('span', 'pane-state', '');
   const handoff = el('button', 'btn ghost small', '넘기기');
   handoff.title = '터미널에서 드래그해 선택한 내용을 다른 칸에 검토 요청으로 넘깁니다 (선택이 안 되면 Shift+드래그)';
@@ -151,7 +159,12 @@ function createPane(view, paneId) {
   restart.title = 'CLI를 다시 실행해 새 대화를 시작합니다';
   const close = el('button', 'pane-close', '×');
   close.title = '이 칸 닫기';
-  head.append(name, status, handoff, resume, restart, close);
+  // 칸이 좁으면 버튼 묶음이 아랫줄로 내려가고, 이름과 폴더는 항상 보인다.
+  const titleBox = el('div', 'pane-title');
+  titleBox.append(name, folder, status);
+  const actions = el('div', 'pane-actions');
+  actions.append(handoff, resume, restart, close);
+  head.append(titleBox, actions);
 
   // 여백은 바깥 상자에 두고, 터미널 크기는 여백 없는 안쪽 상자 기준으로 맞춘다.
   const termBox = el('div', 'pane-term');
@@ -174,15 +187,17 @@ function createPane(view, paneId) {
     id: paneId,
     root,
     name,
+    folder,
     termHost,
     status,
     term,
     fit,
     resumeButton: resume,
-    conversationId: null, // 목록에서 골라 연 대화의 ID
     grow: 1,
     opened: false,
     started: false,
+    startedAt: 0,
+    knownIds: null, // 실행 시점에 이미 있던 대화 ID들. 새로 생긴 대화를 알아볼 때 쓴다.
     busy: false,
     attention: false,
     idleTimer: null,
@@ -203,18 +218,23 @@ function createPane(view, paneId) {
   });
 
   term.onData((data) => {
-    deck.writePty({ sessionId, paneId, data });
-    if (data === '\r') markBusy(view, pane); // 붙여넣기 안의 줄바꿈은 제외하고 Enter만
+    deck.writePty({ paneId, data });
+    if (data === '\r') markBusy(pane); // 붙여넣기 안의 줄바꿈은 제외하고 Enter만
   });
   term.onResize(({ cols, rows }) => {
-    deck.resizePty({ sessionId, paneId, cols, rows });
+    deck.resizePty({ paneId, cols, rows });
   });
 
   let frame = 0;
   pane.observer = new ResizeObserver(() => {
     cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => fitPane(view, pane));
+    frame = requestAnimationFrame(() => fitPane(pane));
   });
+
+  root.addEventListener('mousedown', () => setFocus(paneId));
+  termHost.addEventListener('focusin', () => setFocus(paneId));
+
+  folder.addEventListener('click', () => changeFolder(pane));
 
   handoff.addEventListener('click', () => {
     const selection = term.getSelection().trim();
@@ -222,33 +242,26 @@ function createPane(view, paneId) {
       toast('먼저 터미널에서 넘길 내용을 드래그해 선택하세요. (안 되면 Shift+드래그)');
       return;
     }
-    const others = view.session.panes.filter((p) => p.id !== paneId).map((p) => p.id);
+    const others = state.config.panes.filter((p) => p.id !== paneId).map((p) => p.id);
     if (!others.length) {
-      toast('넘길 다른 칸이 없습니다. "+ 에이전트"로 칸을 추가하세요.');
+      toast('넘길 다른 칸이 없습니다. 왼쪽에서 ＋로 칸을 추가하세요.');
       return;
     }
-    view.targets = new Set(others);
+    state.targets = new Set(others);
     renderTargets();
-    const prompt = $('#prompt');
-    prompt.value =
-      `다음은 ${paneLabel(view.session, paneId)}가 낸 결과야. 검토해서 문제점과 개선할 점을 알려줘.\n\n` +
-      `-----\n${selection}\n-----`;
-    autoGrow();
-    prompt.focus();
+    fillPrompt(
+      `다음은 ${agentOf(entryOf(paneId).agentId).name}가 낸 결과야. 검토해서 문제점과 개선할 점을 알려줘.\n\n` +
+        `-----\n${selection}\n-----`,
+    );
     toast('입력창에 채웠습니다. 보낼 대상을 확인한 뒤 보내기를 누르세요.');
   });
 
-  termHost.addEventListener('focusin', () => {
-    view.lastPaneId = paneId;
-  });
-
-  restart.addEventListener('click', () => startPane(view, pane));
-  resume.addEventListener('click', () => startPane(view, pane, { resumeLatest: true }));
+  restart.addEventListener('click', () => startPane(pane));
+  resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
 
   close.addEventListener('click', async () => {
-    const label = paneLabel(view.session, paneId);
-    if (!window.confirm(`"${label}" 칸을 닫을까요?\n실행 중인 CLI가 종료됩니다.`)) return;
-    applyConfig(await deck.removePane({ sessionId, paneId }));
+    if (!window.confirm(`"${paneLabel(paneId)}" 칸을 닫을까요?\n실행 중인 CLI가 종료됩니다. 대화 기록은 남습니다.`)) return;
+    applyConfig(await deck.removePane(paneId));
   });
 
   return pane;
@@ -261,22 +274,7 @@ function disposePane(pane) {
   pane.root.remove();
 }
 
-function createView(session) {
-  const root = el('div', 'session-view');
-  $('#session-views').append(root);
-  const view = { session, root, panes: new Map(), targets: new Set() };
-  state.views.set(session.id, view);
-  syncView(view, session);
-  return view;
-}
-
-function destroyView(view) {
-  for (const pane of view.panes.values()) disposePane(pane);
-  view.root.remove();
-  state.views.delete(view.session.id);
-}
-
-function makeDivider(view, left, right) {
+function makeDivider(left, right) {
   const divider = el('div', 'divider');
   divider.addEventListener('mousedown', (down) => {
     down.preventDefault();
@@ -303,30 +301,34 @@ function makeDivider(view, left, right) {
   return divider;
 }
 
-// 세션 설정의 칸 목록에 화면을 맞춘다: 새 칸 생성, 없어진 칸 정리, 순서와 이름 갱신.
-function syncView(view, session) {
-  view.session = session;
-  const wanted = new Set(session.panes.map((p) => p.id));
-  for (const [id, pane] of [...view.panes]) {
+// 설정의 칸 목록에 화면을 맞춘다: 새 칸 생성, 없어진 칸 정리, 순서와 이름 갱신.
+function syncPanes() {
+  const entries = state.config.panes;
+  const wanted = new Set(entries.map((p) => p.id));
+  for (const [id, pane] of [...state.panes]) {
     if (!wanted.has(id)) {
       disposePane(pane);
-      view.panes.delete(id);
-      view.targets.delete(id);
+      state.panes.delete(id);
+      state.targets.delete(id);
+      state.pendingResume.delete(id);
     }
   }
-  for (const entry of session.panes) {
-    if (!view.panes.has(entry.id)) view.panes.set(entry.id, createPane(view, entry.id));
+  for (const entry of entries) {
+    if (!state.panes.has(entry.id)) state.panes.set(entry.id, createPane(entry.id));
   }
 
-  view.root.replaceChildren();
+  const row = $('#panes');
+  row.replaceChildren();
   let previous = null;
-  for (const entry of session.panes) {
-    const pane = view.panes.get(entry.id);
-    if (previous) view.root.append(makeDivider(view, previous, pane));
-    view.root.append(pane.root);
-    pane.name.textContent = paneLabel(session, entry.id);
+  for (const entry of entries) {
+    const pane = state.panes.get(entry.id);
+    if (previous) row.append(makeDivider(previous, pane));
+    row.append(pane.root);
     const agent = agentOf(entry.agentId);
+    pane.name.textContent = agent.name;
     pane.name.style.color = agent.color;
+    pane.folder.textContent = baseName(entry.cwd) || entry.cwd;
+    pane.folder.title = `${entry.cwd}\n클릭하면 이 칸의 작업 폴더를 바꿉니다`;
     pane.resumeButton.classList.toggle('hidden', !agent.resumeCommand);
     if (!pane.opened) {
       pane.term.open(pane.termHost);
@@ -335,16 +337,18 @@ function syncView(view, session) {
     }
     previous = pane;
   }
-  if (!session.panes.length) {
-    view.root.append(el('div', 'no-panes', '열린 칸이 없습니다. 위의 "+ 에이전트"로 추가하세요.'));
-  }
-  if (!view.targets.size && session.panes.length) view.targets.add(session.panes[0].id);
 
-  if (session.id === state.activeId) requestAnimationFrame(() => settleView(view));
+  const has = entries.length > 0;
+  $('#empty-state').classList.toggle('hidden', has);
+  $('#composer').classList.toggle('hidden', !has);
+  if (!wanted.has(state.focusedId)) state.focusedId = has ? entries[0].id : null;
+  if (!state.targets.size && state.focusedId) state.targets.add(state.focusedId);
+  for (const [id, pane] of state.panes) pane.root.classList.toggle('focused', id === state.focusedId);
+
+  requestAnimationFrame(settle);
 }
 
-function fitPane(view, pane) {
-  if (view.session.id !== state.activeId) return;
+function fitPane(pane) {
   if (pane.termHost.clientWidth < 40 || pane.termHost.clientHeight < 40) return;
   try {
     pane.fit.fit();
@@ -353,27 +357,31 @@ function fitPane(view, pane) {
   }
 }
 
-// 보이는 세션의 칸 크기를 맞추고, 아직 실행하지 않은 칸을 실행한다.
-function settleView(view) {
-  if (view.session.id !== state.activeId) return;
-  for (const pane of view.panes.values()) {
-    fitPane(view, pane);
-    if (!pane.started) startPane(view, pane);
-    if (pane.attention) setPaneState(view, pane, { attention: false });
+// 칸 크기를 맞추고, 아직 실행하지 않은 칸을 실행한다. 저장된 대화가 있으면 그 대화를 이어 연다.
+function settle() {
+  for (const [id, pane] of state.panes) {
+    fitPane(pane);
+    if (pane.started) continue;
+    const entry = entryOf(id);
+    const resumeId = state.pendingResume.get(id) || (entry && entry.conversationId) || undefined;
+    state.pendingResume.delete(id);
+    startPane(pane, { resumeId });
   }
 }
 
 // options.resumeId: 그 대화를 이어 연다. options.resumeLatest: 최근 대화를 이어 연다. 없으면 새 대화.
-async function startPane(view, pane, options = {}) {
+async function startPane(pane, options = {}) {
   if (pane.opened) pane.term.reset();
   pane.started = true; // 중복 실행 방지. 실패하면 아래에서 되돌린다.
-  pane.conversationId = options.resumeId || null;
+  pane.startedAt = Date.now();
+  pane.knownIds = state.history ? new Set(state.history.map((item) => item.id)) : null;
+  const entry = entryOf(pane.id);
+  if (entry) entry.conversationId = options.resumeId || null;
   clearTimeout(pane.idleTimer);
-  setPaneState(view, pane, { busy: false, attention: false });
-  renderHistory();
+  setPaneState(pane, { busy: false, attention: false });
+  renderAgents();
   try {
     await deck.startPty({
-      sessionId: view.session.id,
       paneId: pane.id,
       cols: pane.term.cols,
       rows: pane.term.rows,
@@ -383,213 +391,324 @@ async function startPane(view, pane, options = {}) {
   } catch (error) {
     pane.started = false;
     pane.term.writeln(`\r\n\x1b[31m실행 실패: ${error.message}\x1b[0m`);
+    pane.term.writeln('\x1b[90m폴더 이름을 눌러 다른 폴더를 고르거나 "새로 시작"을 눌러 다시 시도하세요.\x1b[0m');
+    pane.started = true; // 자동 재시도는 하지 않는다
   }
 }
 
-function activate(sessionId) {
-  const session = sessionById(sessionId);
-  if (!session) return;
-  state.activeId = sessionId;
-  deck.setActive(sessionId);
+function setFocus(paneId) {
+  if (state.focusedId === paneId || !state.panes.has(paneId)) return;
+  state.focusedId = paneId;
+  for (const [id, pane] of state.panes) pane.root.classList.toggle('focused', id === paneId);
+  renderFocus();
+}
 
-  const view = state.views.get(sessionId) || createView(session);
-  for (const [id, v] of state.views) v.root.classList.toggle('hidden', id !== sessionId);
-  requestAnimationFrame(() => settleView(view));
-
-  renderSessions();
-  renderTargets();
+// 위쪽 제목과 Git 패널을 선택한 칸에 맞춘다.
+function renderFocus() {
+  const entry = entryOf(state.focusedId);
+  $('#focus-name').textContent = entry ? paneLabel(entry.id) : '열린 칸 없음';
+  $('#focus-path').textContent = entry ? entry.cwd : '';
   state.gitSnapshot = '';
   refreshGit();
-  state.history = [];
-  state.historySnapshot = '';
-  renderHistory();
-  refreshHistory();
 }
 
-// ---------- 대화 기록 ----------
-
-function relativeTime(ms) {
-  const minutes = Math.round((Date.now() - ms) / 60000);
-  if (minutes < 1) return '방금';
-  if (minutes < 60) return `${minutes}분 전`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}시간 전`;
-  const days = Math.round(hours / 24);
-  if (days < 30) return `${days}일 전`;
-  return new Date(ms).toLocaleDateString('ko-KR');
+async function changeFolder(pane) {
+  const entry = entryOf(pane.id);
+  if (!entry) return;
+  const picked = await deck.pickFolder(entry.cwd);
+  if (!picked || samePath(picked, entry.cwd)) return;
+  const message = `"${paneLabel(pane.id)}" 칸의 폴더를 바꿀까요?\n${picked}\n\n실행 중인 CLI를 끝내고 새 폴더에서 새 대화를 시작합니다.`;
+  if (!window.confirm(message)) return;
+  pane.started = false; // 화면 정리 단계에서 새 폴더로 다시 실행된다
+  applyConfig(await deck.setPaneCwd({ paneId: pane.id, cwd: picked }));
 }
+
+// 새 칸을 연다. resumeId가 있으면 그 대화를 이어 연다.
+async function openPane(agentId, cwd, resumeId) {
+  let result;
+  try {
+    result = await deck.addPane({ agentId, cwd });
+  } catch (error) {
+    toast(error.message);
+    return;
+  }
+  if (resumeId) state.pendingResume.set(result.paneId, resumeId);
+  applyConfig(result.config);
+  setFocus(result.paneId);
+  state.targets = new Set([result.paneId]);
+  renderTargets();
+}
+
+// ---------- 작업 상태 ----------
+
+function setPaneState(pane, patch) {
+  Object.assign(pane, patch);
+  pane.status.className = `pane-state ${pane.busy ? 'busy' : pane.attention ? 'attention' : ''}`;
+  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? '출력 멈춤 · 확인 필요' : '';
+}
+
+function armIdle(pane) {
+  clearTimeout(pane.idleTimer);
+  pane.idleTimer = setTimeout(() => {
+    const watching = document.hasFocus();
+    setPaneState(pane, { busy: false, attention: !watching });
+    if (!watching) {
+      const note = new Notification(paneLabel(pane.id), {
+        body: '출력이 멈췄습니다. 작업이 끝났거나 입력을 기다리고 있습니다.',
+      });
+      note.onclick = () => {
+        window.focus();
+        setFocus(pane.id);
+        pane.term.focus();
+      };
+    }
+    refreshHistory(); // 방금 끝난 대화의 제목과 순서를 반영한다
+  }, IDLE_MS);
+}
+
+function markBusy(pane) {
+  setPaneState(pane, { busy: true, attention: false });
+  armIdle(pane);
+}
+
+window.addEventListener('focus', () => {
+  for (const pane of state.panes.values()) {
+    if (pane.attention) setPaneState(pane, { attention: false });
+  }
+});
+
+deck.onPtyData(({ paneId, data }) => {
+  const pane = state.panes.get(paneId);
+  if (!pane) return;
+  pane.term.write(data);
+  if (pane.busy) armIdle(pane);
+});
+
+deck.onPtyExit(({ paneId }) => {
+  const pane = state.panes.get(paneId);
+  if (!pane) return;
+  clearTimeout(pane.idleTimer);
+  setPaneState(pane, { busy: false, attention: false });
+  pane.term.writeln('\r\n\x1b[90m[프로세스가 종료되었습니다. "새로 시작"을 누르면 다시 실행합니다.]\x1b[0m');
+});
+
+// ---------- 왼쪽: 에이전트별 대화 목록 ----------
 
 function kindLabel(kind) {
   const found = state.historyKinds.find((k) => k.id === kind);
   return found ? found.label : kind;
 }
 
-function renderHistory() {
-  const list = $('#history-list');
+function chooseFolder(anchor, onPick) {
+  const recent = state.config.recentFolders;
+  const items = recent.map((dir) => ({ label: baseName(dir) || dir, sub: dir, onClick: () => onPick(dir) }));
+  if (items.length) items.push(null);
+  items.push({
+    label: '다른 폴더 선택…',
+    onClick: async () => {
+      const picked = await deck.pickFolder(recent[0]);
+      if (picked) onPick(picked);
+    },
+  });
+  showMenu(anchor, items);
+}
+
+function historyRow({ color, title, meta, open, tooltip, onClick }) {
+  const row = el('div', `h-row ${open ? 'open' : ''}`);
+  row.title = tooltip;
+  const text = el('div', 'h-text');
+  text.append(el('div', 'h-title', title), el('div', 'h-meta', meta));
+  row.append(swatch(color), text);
+  row.addEventListener('click', onClick);
+  return row;
+}
+
+function renderAgents() {
+  const list = $('#agent-list');
+  const scroll = list.scrollTop;
   list.replaceChildren();
-  const view = activeView();
-  if (!view) return;
-  if (!state.history.length) {
-    list.append(el('li', 'plain', '이 폴더에서 나눈 대화가 없습니다.'));
-    return;
+  const openConversations = new Map(); // 대화 ID -> 그 대화를 열고 있는 칸
+  for (const entry of state.config.panes) {
+    if (entry.conversationId) openConversations.set(entry.conversationId, entry.id);
   }
-  const openIds = new Set([...view.panes.values()].map((pane) => pane.conversationId).filter(Boolean));
-  for (const item of state.history) {
-    const agent = state.config.agents.find((a) => a.history === item.kind);
-    const li = el('li', openIds.has(item.id) ? 'open' : '');
-    li.title = `${item.title}\n${kindLabel(item.kind)} · 클릭하면 이 대화를 이어서 엽니다`;
-    const text = el('div', 'h-text');
-    text.append(
-      el('div', 'h-title', item.title),
-      el('div', 'h-meta', `${agent ? agent.name : kindLabel(item.kind)} · ${relativeTime(item.updatedAt)}`),
-    );
-    li.append(swatch(agent ? agent.color : '#8b93a1'), text);
-    li.addEventListener('click', () => openConversation(item));
-    list.append(li);
+
+  for (const agent of state.config.agents) {
+    const group = el('div', 'agent-group');
+    const head = el('div', 'agent-head');
+    const add = el('button', 'agent-add', '＋');
+    add.title = `${agent.name} 새 대화 (폴더를 고릅니다)`;
+    add.addEventListener('click', (e) => {
+      e.stopPropagation();
+      chooseFolder(add, (dir) => openPane(agent.id, dir));
+    });
+    head.append(swatch(agent.color), el('span', 'agent-name', agent.name), add);
+    group.append(head);
+
+    // 아직 기록에 잡히지 않은 열린 칸(막 시작한 새 대화 등)
+    for (const entry of state.config.panes) {
+      if (entry.agentId !== agent.id || entry.conversationId) continue;
+      group.append(
+        historyRow({
+          color: agent.color,
+          title: '새 대화',
+          meta: `${baseName(entry.cwd)} · 열려 있음`,
+          open: true,
+          tooltip: `${entry.cwd}\n클릭하면 이 칸으로 이동합니다`,
+          onClick: () => focusPane(entry.id),
+        }),
+      );
+    }
+
+    if (agent.history) {
+      const items = (state.history || []).filter((item) => item.kind === agent.history);
+      const expanded = state.expanded.has(agent.id);
+      const shown = expanded ? items : items.slice(0, HISTORY_COLLAPSED);
+      for (const item of shown) {
+        const openIn = openConversations.get(item.id);
+        group.append(
+          historyRow({
+            color: agent.color,
+            title: item.title,
+            meta: `${baseName(item.cwd) || '폴더 알 수 없음'} · ${relativeTime(item.updatedAt)}`,
+            open: Boolean(openIn),
+            tooltip: `${item.title}\n${item.cwd || '폴더 알 수 없음'}\n클릭: 이어서 열기 · Ctrl+클릭: 새 칸에서 열기`,
+            onClick: (e) => openConversation(item, agent, e.ctrlKey),
+          }),
+        );
+      }
+      if (items.length > HISTORY_COLLAPSED) {
+        const more = el('button', 'h-more', expanded ? '접기' : `더 보기 (${items.length - HISTORY_COLLAPSED})`);
+        more.addEventListener('click', () => {
+          if (expanded) state.expanded.delete(agent.id);
+          else state.expanded.add(agent.id);
+          renderAgents();
+        });
+        group.append(more);
+      }
+      if (!items.length) {
+        group.append(el('div', 'h-note', state.history ? '대화 기록이 없습니다.' : '기록을 읽는 중…'));
+      }
+    } else if (!state.config.panes.some((entry) => entry.agentId === agent.id)) {
+      group.append(el('div', 'h-note', '대화 목록을 읽을 수 없는 CLI입니다. ＋로 시작하세요.'));
+    }
+    list.append(group);
   }
+  list.scrollTop = scroll;
 }
 
-async function refreshHistory() {
-  const session = activeSession();
-  if (!session) return;
-  const requested = session.id;
-  const items = await deck.historyList(session.cwd);
-  if (requested !== state.activeId) return;
-  const snapshot = JSON.stringify(items);
-  if (snapshot === state.historySnapshot) return;
-  state.historySnapshot = snapshot;
-  state.history = items;
-  renderHistory();
-}
-
-// 목록에서 고른 대화를 연다: 같은 종류의 칸이 있으면 그 칸을 전환하고, 없으면 칸을 새로 만든다.
-async function openConversation(item) {
-  const view = activeView();
-  if (!view) return;
-  const agentIds = new Set(state.config.agents.filter((a) => a.history === item.kind).map((a) => a.id));
-  if (!agentIds.size) {
-    toast(`${kindLabel(item.kind)} 기록을 여는 에이전트가 없습니다. 에이전트 관리에서 설정하세요.`);
-    return;
-  }
-  const candidates = view.session.panes.filter((p) => agentIds.has(p.agentId)).map((p) => view.panes.get(p.id));
-
-  const already = candidates.find((pane) => pane.conversationId === item.id && pane.started);
-  if (already) {
-    already.term.focus();
-    return;
-  }
-
-  let pane = candidates.find((p) => p.id === view.lastPaneId) || candidates[0];
-  if (!pane) {
-    const before = new Set(view.session.panes.map((p) => p.id));
-    applyConfig(await deck.addPane({ sessionId: view.session.id, agentId: [...agentIds][0] }));
-    const added = view.session.panes.find((p) => !before.has(p.id));
-    pane = added && view.panes.get(added.id);
-    if (!pane) return;
-    pane.started = true; // 화면 정리 단계에서 새 대화로 먼저 실행되지 않게 한다
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    fitPane(view, pane);
-  } else if (pane.busy) {
-    const label = paneLabel(view.session, pane.id);
-    if (!window.confirm(`${label} 칸이 작업 중입니다. 중단하고 고른 대화로 전환할까요?`)) return;
-  }
-  await startPane(view, pane, { resumeId: item.id });
+function focusPane(paneId) {
+  const pane = state.panes.get(paneId);
+  if (!pane) return;
+  setFocus(paneId);
   pane.term.focus();
 }
 
-// ---------- 작업 상태 ----------
-
-function setPaneState(view, pane, patch) {
-  Object.assign(pane, patch);
-  pane.status.className = `pane-state ${pane.busy ? 'busy' : pane.attention ? 'attention' : ''}`;
-  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? '출력 멈춤 · 확인 필요' : '';
-  renderSessions();
-}
-
-function armIdle(view, pane) {
-  clearTimeout(pane.idleTimer);
-  pane.idleTimer = setTimeout(() => {
-    const sessionId = view.session.id;
-    const watching = document.hasFocus() && state.activeId === sessionId;
-    setPaneState(view, pane, { busy: false, attention: !watching });
-    if (!watching) {
-      const note = new Notification(`${paneLabel(view.session, pane.id)} · ${view.session.name}`, {
-        body: '출력이 멈췄습니다. 작업이 끝났거나 입력을 기다리고 있습니다.',
-      });
-      note.onclick = () => {
-        window.focus();
-        activate(sessionId);
-      };
-    }
-  }, IDLE_MS);
-}
-
-function markBusy(view, pane) {
-  setPaneState(view, pane, { busy: true, attention: false });
-  armIdle(view, pane);
-}
-
-window.addEventListener('focus', () => {
-  const view = activeView();
-  if (!view) return;
-  for (const pane of view.panes.values()) {
-    if (pane.attention) setPaneState(view, pane, { attention: false });
+// 새로 시작한 대화가 기록에 나타나면 그 칸의 대화로 연결한다(다음 실행 때 이어 열기 위해).
+function adoptNewConversations() {
+  const claimed = new Set(state.config.panes.map((entry) => entry.conversationId).filter(Boolean));
+  for (const entry of state.config.panes) {
+    const pane = state.panes.get(entry.id);
+    const kind = agentOf(entry.agentId).history;
+    if (!pane || !pane.started || entry.conversationId || !kind || !pane.knownIds) continue;
+    const fresh = state.history.filter(
+      (item) =>
+        item.kind === kind &&
+        samePath(item.cwd, entry.cwd) &&
+        !pane.knownIds.has(item.id) &&
+        !claimed.has(item.id) &&
+        item.updatedAt >= pane.startedAt - 5000,
+    );
+    if (fresh.length !== 1) continue; // 어느 대화인지 확실할 때만
+    entry.conversationId = fresh[0].id;
+    claimed.add(fresh[0].id);
+    deck.setPaneConversation({ paneId: entry.id, conversationId: fresh[0].id });
   }
-});
+}
 
-deck.onPtyData(({ sessionId, paneId, data }) => {
-  const view = state.views.get(sessionId);
-  const pane = view && view.panes.get(paneId);
-  if (!pane) return;
-  pane.term.write(data);
-  if (pane.busy) armIdle(view, pane);
-});
+let historyBusy = false;
+async function refreshHistory() {
+  if (historyBusy) return;
+  historyBusy = true;
+  try {
+    const items = await deck.historyAll();
+    items.sort((a, b) => b.updatedAt - a.updatedAt);
+    state.history = items;
+    adoptNewConversations();
+    renderAgents();
+  } finally {
+    historyBusy = false;
+  }
+}
 
-deck.onPtyExit(({ sessionId, paneId }) => {
-  const view = state.views.get(sessionId);
-  const pane = view && view.panes.get(paneId);
-  if (!pane) return;
-  pane.started = false;
-  clearTimeout(pane.idleTimer);
-  setPaneState(view, pane, { busy: false, attention: false });
-  pane.term.writeln('\r\n\x1b[90m[프로세스가 종료되었습니다. "재시작"을 누르면 다시 실행합니다.]\x1b[0m');
-});
+// 목록에서 고른 대화를 연다. 같은 에이전트의 칸이 있으면 그 칸을 전환하고, 없거나 Ctrl+클릭이면 새 칸을 만든다.
+async function openConversation(item, agent, forceNewPane) {
+  const openEntry = state.config.panes.find((entry) => entry.conversationId === item.id);
+  if (openEntry) {
+    focusPane(openEntry.id);
+    return;
+  }
+
+  let cwd = item.cwd;
+  if (!cwd || !(await deck.folderExists(cwd))) {
+    const where = cwd ? `폴더를 찾을 수 없습니다:\n${cwd}` : '이 대화의 폴더를 알 수 없습니다.';
+    const message = `${where}\n\n폴더가 옮겨졌다면 새 위치를 골라 주세요. CLI에 따라 옮겨진 폴더에서는 이어 열기가 안 될 수 있습니다.`;
+    if (!window.confirm(message)) return;
+    cwd = await deck.pickFolder(state.config.recentFolders[0]);
+    if (!cwd) return;
+  }
+
+  const sameAgent = state.config.panes.filter((entry) => entry.agentId === agent.id);
+  const targetEntry = forceNewPane ? null : sameAgent.find((entry) => entry.id === state.focusedId) || sameAgent[0];
+  if (!targetEntry) {
+    await openPane(agent.id, cwd, item.id);
+    return;
+  }
+
+  const pane = state.panes.get(targetEntry.id);
+  if (pane.busy && !window.confirm(`"${paneLabel(pane.id)}" 칸이 작업 중입니다. 중단하고 고른 대화로 전환할까요?`)) {
+    return;
+  }
+  if (!samePath(targetEntry.cwd, cwd)) {
+    pane.started = true; // 폴더만 바꾸고, 실행은 아래에서 고른 대화로 한다
+    applyConfig(await deck.setPaneCwd({ paneId: pane.id, cwd }));
+  }
+  await startPane(pane, { resumeId: item.id });
+  focusPane(pane.id);
+}
 
 // ---------- 입력창 ----------
 
 function renderTargets() {
   const box = $('#targets');
   box.replaceChildren();
-  const view = activeView();
   const send = $('#send');
-  if (!view || !view.session.panes.length) {
+  const entries = state.config.panes;
+  if (!entries.length) {
     send.textContent = '보내기';
     return;
   }
-  const { session } = view;
-  for (const entry of session.panes) {
-    const selected = view.targets.has(entry.id);
+  for (const entry of entries) {
+    const selected = state.targets.has(entry.id);
     const chip = el('button', `target ${selected ? 'selected' : ''}`);
     chip.setAttribute('aria-pressed', String(selected));
-    chip.append(swatch(agentOf(entry.agentId).color), el('span', '', paneLabel(session, entry.id)));
+    chip.append(swatch(agentOf(entry.agentId).color), el('span', '', paneLabel(entry.id)));
     chip.addEventListener('click', () => {
-      if (view.targets.has(entry.id)) view.targets.delete(entry.id);
-      else view.targets.add(entry.id);
+      if (state.targets.has(entry.id)) state.targets.delete(entry.id);
+      else state.targets.add(entry.id);
       renderTargets();
     });
     box.append(chip);
   }
-  if (session.panes.length > 1) {
+  if (entries.length > 1) {
     const all = el('button', 'target all', '전체');
     all.addEventListener('click', () => {
-      view.targets = new Set(session.panes.map((p) => p.id));
+      state.targets = new Set(entries.map((p) => p.id));
       renderTargets();
     });
     box.append(all);
   }
-  const count = view.targets.size;
-  send.textContent =
-    count === 1 ? `${paneLabel(session, [...view.targets][0])}에 보내기` : count ? `${count}곳에 보내기` : '보내기';
+  const count = state.targets.size;
+  send.textContent = count > 1 ? `${count}곳에 보내기` : '보내기';
 }
 
 function autoGrow() {
@@ -608,59 +727,25 @@ function fillPrompt(text) {
 function sendPrompt() {
   const prompt = $('#prompt');
   const text = prompt.value.trim();
-  const view = activeView();
-  if (!text || !view) return;
-  const panes = view.session.panes.filter((p) => view.targets.has(p.id)).map((p) => view.panes.get(p.id));
+  if (!text) return;
+  const panes = state.config.panes.filter((p) => state.targets.has(p.id)).map((p) => state.panes.get(p.id));
   if (!panes.length) {
     toast('보낼 대상을 하나 이상 고르세요.');
-    return;
-  }
-  const stopped = panes.filter((pane) => !pane.started);
-  if (stopped.length) {
-    const names = stopped.map((pane) => paneLabel(view.session, pane.id)).join(', ');
-    toast(`${names} 칸이 실행 중이 아닙니다. 재시작을 눌러 주세요.`);
     return;
   }
   for (const pane of panes) {
     // term.paste는 CLI가 켜 둔 bracketed paste 모드를 따라 여러 줄을 한 번에 넣어 준다.
     pane.term.paste(text);
     setTimeout(() => {
-      deck.writePty({ sessionId: view.session.id, paneId: pane.id, data: '\r' });
-      markBusy(view, pane);
+      deck.writePty({ paneId: pane.id, data: '\r' });
+      markBusy(pane);
     }, 250);
   }
   prompt.value = '';
   autoGrow();
 }
 
-// ---------- 에이전트 메뉴와 관리 ----------
-
-function closeAgentMenu() {
-  $('#agent-menu').classList.add('hidden');
-}
-
-function openAgentMenu() {
-  const menu = $('#agent-menu');
-  menu.replaceChildren();
-  for (const agent of state.config.agents) {
-    const item = el('button', 'menu-item');
-    item.append(swatch(agent.color), el('span', '', agent.name));
-    item.addEventListener('click', async () => {
-      closeAgentMenu();
-      if (!state.activeId) return;
-      applyConfig(await deck.addPane({ sessionId: state.activeId, agentId: agent.id }));
-    });
-    menu.append(item);
-  }
-  menu.append(el('div', 'menu-sep'));
-  const manage = el('button', 'menu-item', '에이전트 관리…');
-  manage.addEventListener('click', () => {
-    closeAgentMenu();
-    openAgentsModal();
-  });
-  menu.append(manage);
-  menu.classList.remove('hidden');
-}
+// ---------- 에이전트 관리 ----------
 
 const PALETTE = ['#d98a5f', '#5fb6a8', '#6c9cff', '#c58af9', '#e5b567', '#e06c95', '#7fc66b'];
 
@@ -674,13 +759,13 @@ function agentRow(agent) {
   name.type = 'text';
   name.placeholder = '예: Gemini';
   name.value = agent.name;
-  const command = el('input', 'cmd');
+  const command = el('input', 'cmd command');
   command.type = 'text';
   command.placeholder = '예: gemini (비우면 빈 셸)';
   command.value = agent.command;
   command.spellcheck = false;
   const history = el('select', 'history');
-  history.title = '왼쪽 "대화 기록" 목록에 이 CLI의 예전 대화를 보여 줄 방식';
+  history.title = '왼쪽 목록에 이 CLI의 예전 대화를 보여 줄 방식';
   for (const kind of [{ id: '', label: '없음' }, ...state.historyKinds]) {
     const option = el('option', '', kind.label);
     option.value = kind.id;
@@ -700,8 +785,7 @@ function agentRow(agent) {
 }
 
 function openAgentsModal() {
-  const rows = $('#agents-rows');
-  rows.replaceChildren(...state.config.agents.map(agentRow));
+  $('#agents-rows').replaceChildren(...state.config.agents.map(agentRow));
   $('#agents-modal').classList.remove('hidden');
 }
 
@@ -714,34 +798,33 @@ async function saveAgents() {
     id: row.dataset.id,
     color: row.querySelector('input[type=color]').value,
     name: row.querySelector('input.name').value.trim(),
-    command: row.querySelector('input.cmd:not(.resume)').value.trim(),
+    command: row.querySelector('input.command').value.trim(),
     history: row.querySelector('select.history').value,
     resumeCommand: row.querySelector('input.resume').value.trim(),
   }));
-  if (list.some((agent) => !agent.name)) {
-    toast('이름이 비어 있는 에이전트가 있습니다.');
-    return;
-  }
   if (!list.length) {
     toast('에이전트가 하나 이상 있어야 합니다.');
     return;
   }
+  if (list.some((agent) => !agent.name)) {
+    toast('이름이 비어 있는 에이전트가 있습니다.');
+    return;
+  }
   const keep = new Set(list.map((agent) => agent.id).filter(Boolean));
   const inUse = state.config.agents.filter(
-    (agent) => !keep.has(agent.id) && state.config.sessions.some((s) => s.panes.some((p) => p.agentId === agent.id)),
+    (agent) => !keep.has(agent.id) && state.config.panes.some((p) => p.agentId === agent.id),
   );
   if (inUse.length) {
     const names = inUse.map((agent) => agent.name).join(', ');
     if (!window.confirm(`${names}를 삭제하면 이 에이전트를 쓰는 칸이 모두 닫히고 CLI가 종료됩니다. 계속할까요?`)) return;
   }
   applyConfig(await deck.saveAgents(list));
-  state.historySnapshot = '';
-  refreshHistory();
   closeAgentsModal();
+  refreshHistory();
   toast('저장했습니다.');
 }
 
-// ---------- Git 패널 ----------
+// ---------- Git 패널 (선택한 칸의 폴더) ----------
 
 function fileCodeClass(file) {
   if (file.untracked || file.x === 'A') return 'add';
@@ -749,14 +832,14 @@ function fileCodeClass(file) {
   return '';
 }
 
-function renderGit(info) {
+function renderGit(info, entry) {
   const body = $('#git-body');
   body.replaceChildren();
-  const session = activeSession();
-  if (!session) {
-    body.append(el('div', 'git-empty', '세션을 선택하면 저장소 상태가 표시됩니다.'));
+  if (!entry) {
+    body.append(el('div', 'git-empty', '칸을 선택하면 그 폴더의 저장소 상태가 표시됩니다.'));
     return;
   }
+  body.append(el('div', 'git-folder', entry.cwd));
   if (!info || !info.repo) {
     body.append(el('div', 'git-empty', '이 폴더는 Git 저장소가 아닙니다.'));
     return;
@@ -780,7 +863,7 @@ function renderGit(info) {
       el('span', `git-code ${fileCodeClass(file)}`, `${file.x}${file.y}`.trim() || '·'),
       el('span', 'git-path', file.path),
     );
-    if (!isDir) row.addEventListener('click', () => openDiff(file));
+    if (!isDir) row.addEventListener('click', () => openDiff(entry.cwd, file));
     changes.append(row);
   }
   if (info.files.length) {
@@ -801,15 +884,12 @@ function renderGit(info) {
   if (info.worktrees.length > 1) {
     const section = el('div', 'git-section');
     section.append(el('h3', '', '워크트리'));
+    const agent = agentOf(entry.agentId);
     for (const tree of info.worktrees) {
       const row = el('div', 'git-row clickable');
-      row.title = `${tree.path}\n클릭하면 이 워크트리를 세션으로 엽니다`;
-      row.append(el('span', 'git-hash', tree.branch || '-'), el('span', 'git-path', tree.path));
-      row.addEventListener('click', async () => {
-        const result = await deck.addSessionPath(tree.path);
-        applyConfig(result.config);
-        activate(result.session.id);
-      });
+      row.title = `${tree.path}\n클릭하면 이 워크트리에서 ${agent.name} 새 칸을 엽니다`;
+      row.append(el('span', 'git-hash wrap', tree.branch || '-'), el('span', 'git-path', tree.path));
+      row.addEventListener('click', () => openPane(entry.agentId, tree.path.replace(/\//g, '\\')));
       section.append(row);
     }
     body.append(section);
@@ -834,18 +914,19 @@ function renderGit(info) {
 
 async function refreshGit() {
   if (!state.gitOpen) return;
-  const session = activeSession();
-  if (!session) {
-    renderGit(null);
+  const entry = entryOf(state.focusedId);
+  if (!entry) {
+    state.gitSnapshot = '';
+    renderGit(null, null);
     return;
   }
-  const requested = session.id;
-  const info = await deck.gitOverview(session.cwd);
-  if (requested !== state.activeId) return;
-  const snapshot = JSON.stringify(info);
+  const info = await deck.gitOverview(entry.cwd);
+  const current = entryOf(state.focusedId);
+  if (!current || current.id !== entry.id || current.cwd !== entry.cwd) return; // 그 사이 선택이 바뀜
+  const snapshot = JSON.stringify([entry.cwd, entry.agentId, info]);
   if (snapshot === state.gitSnapshot) return;
   state.gitSnapshot = snapshot;
-  renderGit(info);
+  renderGit(info, entry);
 }
 
 function setGitOpen(open) {
@@ -859,15 +940,13 @@ function setGitOpen(open) {
   }
 }
 
-async function openDiff(file) {
-  const session = activeSession();
-  if (!session) return;
-  state.diffFile = file.path;
+async function openDiff(cwd, file) {
+  state.diff = { cwd, file: file.path };
   $('#diff-title').textContent = file.path;
   const body = $('#diff-body');
   body.textContent = '불러오는 중…';
   $('#diff-modal').classList.remove('hidden');
-  const text = await deck.gitDiff({ cwd: session.cwd, file: file.path, untracked: file.untracked });
+  const text = await deck.gitDiff({ cwd, file: file.path, untracked: file.untracked });
   body.replaceChildren();
   for (const line of text.split('\n')) {
     let cls = '';
@@ -881,7 +960,7 @@ async function openDiff(file) {
 
 function closeDiff() {
   $('#diff-modal').classList.add('hidden');
-  state.diffFile = null;
+  state.diff = null;
 }
 
 // ---------- 시작 ----------
@@ -890,11 +969,10 @@ async function init() {
   state.config = await deck.getConfig();
   state.historyKinds = await deck.historyKinds();
 
-  $('#add-session').addEventListener('click', addSession);
-  $('#empty-add').addEventListener('click', addSession);
+  $('#manage-agents').addEventListener('click', openAgentsModal);
   $('#open-folder').addEventListener('click', () => {
-    const session = activeSession();
-    if (session) deck.openFolder(session.cwd);
+    const entry = entryOf(state.focusedId);
+    if (entry) deck.openFolder(entry.cwd);
   });
   $('#toggle-git').addEventListener('click', () => setGitOpen(!state.gitOpen));
   $('#git-refresh').addEventListener('click', () => {
@@ -902,13 +980,8 @@ async function init() {
     refreshGit();
   });
 
-  $('#add-pane').addEventListener('click', (e) => {
-    e.stopPropagation();
-    if ($('#agent-menu').classList.contains('hidden')) openAgentMenu();
-    else closeAgentMenu();
-  });
   window.addEventListener('click', (e) => {
-    if (!e.target.closest('#agent-menu')) closeAgentMenu();
+    if (!e.target.closest('#menu')) closeMenu();
   });
 
   $('#agents-add').addEventListener('click', () => {
@@ -939,9 +1012,9 @@ async function init() {
 
   $('#diff-close').addEventListener('click', closeDiff);
   $('#diff-ask').addEventListener('click', () => {
-    const file = state.diffFile;
+    const diff = state.diff;
     closeDiff();
-    if (file) fillPrompt(`\`${file}\` 파일의 커밋되지 않은 변경 사항(git diff)을 리뷰해줘.`);
+    if (diff) fillPrompt(`\`${diff.file}\` 파일의 커밋되지 않은 변경 사항(git diff)을 리뷰해줘.`);
   });
   $('#diff-modal').addEventListener('mousedown', (e) => {
     if (e.target === $('#diff-modal')) closeDiff();
@@ -950,16 +1023,17 @@ async function init() {
     if (e.key !== 'Escape') return;
     if (!$('#diff-modal').classList.contains('hidden')) closeDiff();
     else if (!$('#agents-modal').classList.contains('hidden')) closeAgentsModal();
-    else closeAgentMenu();
+    else closeMenu();
   });
 
-  setGitOpen(localStorage.getItem('gitOpen') !== '0');
-  renderSessions();
-  renderTargets();
-  renderGit(null);
+  state.gitOpen = localStorage.getItem('gitOpen') !== '0';
+  $('#app').classList.toggle('git-open', state.gitOpen);
+  $('#toggle-git').classList.toggle('active', state.gitOpen);
 
-  const first = sessionById(state.config.activeId) || state.config.sessions[0];
-  if (first) activate(first.id);
+  // 기록을 먼저 읽어 두면, 실행 시점에 이미 있던 대화와 새로 생긴 대화를 구분할 수 있다.
+  renderAgents();
+  await refreshHistory();
+  applyConfig(state.config);
 
   setInterval(() => {
     if (document.visibilityState === 'visible') refreshGit();

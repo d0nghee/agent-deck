@@ -10,13 +10,14 @@ function on(channel, handler) {
 
 contextBridge.exposeInMainWorld('deck', {
   getConfig: () => ipcRenderer.invoke('config:get'),
-  addSession: () => ipcRenderer.invoke('session:add'),
-  addSessionPath: (cwd) => ipcRenderer.invoke('session:addPath', cwd),
-  removeSession: (sessionId) => ipcRenderer.invoke('session:remove', sessionId),
-  setActive: (sessionId) => ipcRenderer.invoke('session:setActive', sessionId),
+
+  pickFolder: (startPath) => ipcRenderer.invoke('folder:pick', startPath),
+  folderExists: (dir) => ipcRenderer.invoke('folder:exists', dir),
 
   addPane: (args) => ipcRenderer.invoke('pane:add', args),
-  removePane: (args) => ipcRenderer.invoke('pane:remove', args),
+  removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
+  setPaneCwd: (args) => ipcRenderer.invoke('pane:setCwd', args),
+  setPaneConversation: (args) => ipcRenderer.invoke('pane:setConversation', args),
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
 
   startPty: (args) => ipcRenderer.invoke('pty:start', args),
@@ -26,13 +27,11 @@ contextBridge.exposeInMainWorld('deck', {
   onPtyExit: (handler) => on('pty:exit', handler),
 
   historyKinds: () => ipcRenderer.invoke('history:kinds'),
-  historyList: (cwd) => ipcRenderer.invoke('history:list', cwd),
+  historyAll: () => ipcRenderer.invoke('history:all'),
 
   gitOverview: (cwd) => ipcRenderer.invoke('git:overview', cwd),
   gitDiff: (args) => ipcRenderer.invoke('git:diff', args),
 
-  readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   writeClipboard: (text) => ipcRenderer.invoke('clipboard:write', text),
   openFolder: (cwd) => ipcRenderer.invoke('shell:openFolder', cwd),
-  isWindowFocused: () => ipcRenderer.invoke('window:isFocused'),
 });

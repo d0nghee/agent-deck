@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { readHeadLines, parseJson, toTitle, textOf, samePath, makeFileCache } = require('./util');
+const { readHeadLines, parseJson, toTitle, textOf, makeFileCache, newestFirst } = require('./util');
 
 const cached = makeFileCache();
 
@@ -33,6 +33,8 @@ function readSession(file, stat) {
     if (!record) continue;
     const payload = record.payload || {};
     if (record.type === 'session_meta') {
+      // 하위 에이전트 스레드(source가 객체)와 일회성 exec 실행은 대화 목록에서 뺀다.
+      if (typeof payload.source !== 'string' || payload.source === 'exec') return null;
       meta = { id: payload.id, cwd: payload.cwd };
     } else if (record.type === 'event_msg') {
       if (payload.type === 'item_completed' && payload.item && payload.item.type === 'UserMessage') {
@@ -48,26 +50,29 @@ function readSession(file, stat) {
     if (fromEvent) break;
   }
   if (!meta || typeof meta.id !== 'string' || typeof meta.cwd !== 'string') return null;
-  const prompt = fromEvent || fromMessage;
+  let prompt = fromEvent || fromMessage;
+  // 첨부 파일이 있으면 앞에 파일 목록이 붙으므로, 실제 요청 부분만 남긴다.
+  const marker = prompt.lastIndexOf('## My request for Codex:');
+  if (marker >= 0) prompt = prompt.slice(marker + '## My request for Codex:'.length).trim() || prompt;
   if (!prompt) return null;
   return { id: meta.id, cwd: meta.cwd, title: toTitle(prompt), updatedAt: stat.mtimeMs };
 }
 
-function list(cwd) {
+// 모든 폴더의 대화를 최근 순으로 limit개까지 돌려준다.
+function listAll(limit) {
   const files = [];
   walk(path.join(os.homedir(), '.codex', 'sessions'), files);
   const items = [];
-  for (const file of files) {
+  for (const file of newestFirst(files, limit * 6)) {
     const info = cached(file, (stat) => readSession(file, stat));
-    if (info && samePath(info.cwd, cwd)) {
-      items.push({ id: info.id, title: info.title, updatedAt: info.updatedAt });
-    }
+    if (info) items.push(info);
+    if (items.length >= limit) break;
   }
   return items;
 }
 
 module.exports = {
   label: 'Codex',
-  list,
+  listAll,
   resume: (command, id) => `${command} resume ${id}`,
 };

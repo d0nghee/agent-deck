@@ -16,36 +16,28 @@
         <div class="sidebar-head">
           <span class="brand">Agent Deck</span>
         </div>
-        <div class="sidebar-label">세션</div>
-        <ul id="session-list"></ul>
-        <button id="add-session" class="btn ghost wide">+ 폴더 추가</button>
-        <div class="sidebar-label">대화 기록</div>
-        <ul id="history-list"></ul>
+        <div id="agent-list"></div>
+        <button id="manage-agents" class="btn ghost wide">에이전트 관리</button>
       </aside>
 
       <main id="main">
         <header id="topbar">
-          <div id="session-title">
-            <span id="session-name">세션 없음</span>
-            <span id="session-path"></span>
+          <div id="focus-title">
+            <span id="focus-name">열린 칸 없음</span>
+            <span id="focus-path"></span>
           </div>
           <div class="topbar-actions">
-            <div class="menu-anchor">
-              <button id="add-pane" class="btn ghost" title="이 세션에 터미널 칸 추가">+ 에이전트</button>
-              <div id="agent-menu" class="menu hidden"></div>
-            </div>
-            <button id="open-folder" class="btn ghost" title="탐색기에서 폴더 열기">폴더 열기</button>
+            <button id="open-folder" class="btn ghost" title="선택한 칸의 폴더를 탐색기에서 열기">폴더 열기</button>
             <button id="toggle-git" class="btn ghost" title="Git 패널 열기/닫기">Git</button>
           </div>
         </header>
 
         <section id="workspace">
           <div id="empty-state">
-            <h2>프로젝트 폴더를 추가하세요</h2>
-            <p>폴더를 추가하면 그 폴더에서 에이전트 CLI들이 나란히 실행됩니다.</p>
-            <button id="empty-add" class="btn primary">폴더 추가</button>
+            <h2>대화를 시작하세요</h2>
+            <p>왼쪽에서 에이전트 옆의 ＋를 눌러 새 대화를 열거나, 예전 대화를 클릭해 이어서 엽니다.</p>
           </div>
-          <div id="session-views"></div>
+          <div id="panes"></div>
         </section>
 
         <footer id="composer">
@@ -72,6 +64,8 @@
         <div id="git-body"></div>
       </aside>
     </div>
+
+    <div id="menu" class="menu hidden"></div>
 
     <div id="diff-modal" class="modal hidden">
       <div class="modal-card">

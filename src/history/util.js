@@ -92,4 +92,27 @@ function makeFileCache() {
   };
 }
 
-module.exports = { readHeadLines, readTailLines, parseJson, toTitle, textOf, samePath, makeFileCache };
+// 파일들을 수정 시각이 최근인 순으로 정렬해 앞에서 max개만 돌려준다.
+function newestFirst(files, max) {
+  const stamped = [];
+  for (const file of files) {
+    try {
+      stamped.push({ file, mtime: fs.statSync(file).mtimeMs });
+    } catch {
+      // 그 사이 지워진 파일
+    }
+  }
+  stamped.sort((a, b) => b.mtime - a.mtime);
+  return stamped.slice(0, max).map((entry) => entry.file);
+}
+
+module.exports = {
+  readHeadLines,
+  readTailLines,
+  parseJson,
+  toTitle,
+  textOf,
+  samePath,
+  makeFileCache,
+  newestFirst,
+};

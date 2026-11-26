@@ -114,25 +114,72 @@ body {
   letter-spacing: 0.8px;
 }
 
-#session-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 6px;
-  overflow-y: auto;
-  flex: none;
-  max-height: 34%;
-}
-
-#history-list {
-  list-style: none;
-  margin: 0;
-  padding: 0 6px 8px;
-  overflow-y: auto;
+#agent-list {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 8px;
 }
 
-#history-list li {
+.agent-group {
+  margin-bottom: 12px;
+}
+
+.agent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 4px;
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+
+.agent-name {
+  flex: 1;
+  font-weight: 600;
+}
+
+.agent-add {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  border-radius: 5px;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  font-size: 13px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.agent-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.h-more {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px 4px 24px;
+  cursor: pointer;
+}
+
+.h-more:hover {
+  color: var(--text);
+}
+
+.h-note {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 4px 8px 4px 24px;
+}
+
+.h-row {
   display: flex;
   align-items: flex-start;
   gap: 7px;
@@ -141,25 +188,25 @@ body {
   cursor: pointer;
 }
 
-#history-list li:hover {
+.h-row:hover {
   background: var(--panel-2);
 }
 
-#history-list li.open {
+.h-row.open {
   background: #262b33;
 }
 
-#history-list li.plain {
+.h-row.plain {
   cursor: default;
   color: var(--muted);
   font-size: 12px;
 }
 
-#history-list li.plain:hover {
+.h-row.plain:hover {
   background: transparent;
 }
 
-#history-list .swatch {
+.h-row .swatch {
   margin-top: 5px;
 }
 
@@ -259,19 +306,19 @@ body {
   background: var(--panel);
 }
 
-#session-title {
+#focus-title {
   display: flex;
   align-items: baseline;
   gap: 10px;
   min-width: 0;
 }
 
-#session-name {
+#focus-name {
   font-weight: 600;
   font-size: 14px;
 }
 
-#session-path {
+#focus-path {
   color: var(--muted);
   font-size: 12px;
   overflow: hidden;
@@ -308,14 +355,63 @@ body {
   font-size: 18px;
 }
 
-#session-views,
-.session-view {
+#panes {
   position: absolute;
   inset: 0;
+  display: flex;
 }
 
-.session-view {
+.pane-head {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.pane-title {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.pane-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+.pane.focused .pane-head {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.pane-folder {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+
+.pane-folder:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.git-folder {
+  color: var(--muted);
+  font-size: 11px;
+  word-break: break-all;
+  margin-bottom: 8px;
 }
 
 .pane {
@@ -381,11 +477,20 @@ body {
   position: relative;
 }
 
+.menu-text {
+  min-width: 0;
+}
+
+.menu-sub {
+  color: var(--muted);
+  font-size: 11px;
+  word-break: break-all;
+}
+
 .menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  min-width: 190px;
+  position: fixed;
+  min-width: 200px;
+  max-width: 420px;
   background: var(--panel-2);
   border: 1px solid #3b424d;
   border-radius: 8px;
@@ -640,9 +745,37 @@ body {
 .git-hash {
   font-family: 'Cascadia Mono', Consolas, monospace;
   color: var(--accent);
+  flex: none;
+  white-space: nowrap;
+}
+
+.git-hash.wrap {
   flex: 0 1 auto;
   max-width: 55%;
+  white-space: normal;
   word-break: break-all;
+}
+
+/* 스크롤바 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #333a45;
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #47505e;
+  background-clip: content-box;
 }
 
 #git-body {
