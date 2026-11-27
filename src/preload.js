@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('deck', {
   removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
   setPaneCwd: (args) => ipcRenderer.invoke('pane:setCwd', args),
   setPaneConversation: (args) => ipcRenderer.invoke('pane:setConversation', args),
+  togglePin: (pin) => ipcRenderer.invoke('pins:toggle', pin),
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
 
   setPaneView: (args) => ipcRenderer.invoke('pane:setView', args),

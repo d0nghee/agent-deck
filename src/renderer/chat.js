@@ -205,13 +205,14 @@ function createChatView(handlers) {
     if (empty) empty.remove();
   }
 
-  function showEmpty() {
+  // resumed: 이어 여는 대화인데 예전 내용을 불러올 수 없는 경우(대화 기록을 읽지 못하는 CLI)
+  function showEmpty(resumed) {
     if (list.children.length) return;
     const empty = chatEl('div', 'chat-empty');
     empty.append(
       chatEl('div', 'chat-empty-mark', (agentName || '?').slice(0, 1).toUpperCase()),
-      chatEl('div', 'chat-empty-title', `${agentName || '에이전트'}와 새 대화`),
-      chatEl('div', 'chat-empty-hint', '아래 입력창에 메시지를 쓰면 시작됩니다.'),
+      chatEl('div', 'chat-empty-title', resumed ? `${agentName || '에이전트'} 대화 이어가기` : `${agentName || '에이전트'}와 새 대화`),
+      chatEl('div', 'chat-empty-hint', resumed ? '이전 내용은 표시되지 않습니다.' : '아래 입력창에 메시지를 쓰면 시작됩니다.'),
     );
     list.append(empty);
   }
@@ -476,7 +477,7 @@ function createChatView(handlers) {
       for (const node of list.querySelectorAll('.avatar')) node.textContent = name.slice(0, 1).toUpperCase();
     },
     // 예전 대화 내용으로 화면을 채운다. items: [{ type: 'user' | 'assistant' | 'tool', ... }]
-    load(items) {
+    load(items, resumed = false) {
       list.replaceChildren();
       tools.clear();
       permissions.clear();
@@ -490,7 +491,7 @@ function createChatView(handlers) {
         else if (item.type === 'tool') upsertTool({ ...item, status: item.isError ? 'error' : 'done' });
         streaming = null;
       }
-      showEmpty();
+      showEmpty(resumed);
       scrollToEnd();
     },
     handle(event) {

@@ -631,7 +631,10 @@ async function startPane(pane, options = {}) {
   renderAgents();
   try {
     if (pane.chat) {
-      pane.chat.load(await deck.openChat({ paneId: pane.id, resumeId: resumeId || null, resumeLatest: continueLatest }));
+      pane.chat.load(
+        await deck.openChat({ paneId: pane.id, resumeId: resumeId || null, resumeLatest: continueLatest }),
+        Boolean(resumeId || continueLatest),
+      );
       refreshSubs(pane);
     } else {
       pane.term.reset();
@@ -1472,12 +1475,53 @@ function chooseFolder(anchor, onPick) {
   showMenu(anchor, items);
 }
 
-function historyRow({ color, title, meta, open, tooltip, onClick }) {
+// ---------- 고정한 대화 ----------
+
+const PIN_ICON =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M10 2l4 4-2.2.6-2.3 2.3.4 3.1-1 1L6.3 10.4 3 13.7l-.7-.7L5.6 9.7 3 7.1l1-1 3.1.4 2.3-2.3z"/></svg>';
+
+function agentPins(agent) {
+  return (state.config.pins || []).filter((pin) => pin.agentId === agent.id);
+}
+
+function isPinned(agent, id) {
+  return (state.config.pins || []).some((pin) => pin.agentId === agent.id && pin.id === id);
+}
+
+// 고정 정보를 목록 항목 모양으로 바꾼다(최근 목록에서 밀려난 대화도 열 수 있게).
+function pinAsItem(pin) {
+  const live = (state.history || []).find((item) => item.id === pin.id && item.kind === pin.kind);
+  return live || { kind: pin.kind, id: pin.id, title: pin.title, cwd: pin.cwd, updatedAt: 0, subs: [] };
+}
+
+async function togglePin(agent, item) {
+  try {
+    state.config = await deck.togglePin({ agentId: agent.id, kind: item.kind || '', id: item.id, title: item.title, cwd: item.cwd });
+    renderAgents();
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+// pin: { active, onToggle } — 있으면 행 오른쪽에 고정 표시를 단다.
+function historyRow({ color, title, meta, open, tooltip, onClick, pin }) {
   const row = el('div', `h-row ${open ? 'open' : ''}`);
   row.title = tooltip;
   const text = el('div', 'h-text');
   text.append(el('div', 'h-title', title), el('div', 'h-meta', meta));
   row.append(swatch(color), text);
+  if (pin) {
+    const button = el('button', `h-pin ${pin.active ? 'active' : ''}`);
+    button.innerHTML = PIN_ICON;
+    button.title = pin.active ? '고정 해제' : '고정';
+    button.setAttribute('aria-pressed', String(pin.active));
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pin.onToggle();
+    });
+    row.append(button);
+  }
   row.addEventListener('click', onClick);
   return row;
 }
@@ -1503,15 +1547,24 @@ function renderAgents() {
       renderAgents();
     });
     const add = el('button', 'agent-add', '＋');
-    add.title = `${agent.name} 새 대화 (오른쪽 클릭: 폴더 고르기)`;
+    add.title = `${agent.name} 새 대화`;
     add.addEventListener('click', (e) => {
       e.stopPropagation();
-      newConversation(agent);
-    });
-    add.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      chooseFolder(add, (dir) => openPane(agent.id, dir));
+      const pins = agentPins(agent);
+      if (!pins.length) {
+        newConversation(agent);
+        return;
+      }
+      // 고정해 둔 대화가 있으면 새 대화와 함께 보여 준다.
+      showMenu(add, [
+        { label: '새 대화', onClick: () => newConversation(agent) },
+        null,
+        ...pins.map((pin) => ({
+          label: pin.title,
+          sub: baseName(pin.cwd),
+          onClick: () => openConversation(pinAsItem(pin), agent, false),
+        })),
+      ]);
     });
     const openCount = state.config.panes.filter((entry) => entry.agentId === agent.id).length;
     const label = el('span', 'agent-name', agent.name);
@@ -1540,8 +1593,39 @@ function renderAgents() {
           open: true,
           tooltip: `${entry.cwd}\n클릭하면 이 칸으로 이동합니다`,
           onClick: () => focusPane(entry.id),
+          pin: entry.conversationId
+            ? {
+                active: isPinned(agent, entry.conversationId),
+                onToggle: () =>
+                  togglePin(agent, {
+                    kind: agent.history || '',
+                    id: entry.conversationId,
+                    title: `${agent.name} · ${baseName(entry.cwd)} · ${new Date().toLocaleDateString('ko-KR')}`,
+                    cwd: entry.cwd,
+                  }),
+              }
+            : undefined,
         }),
       );
+    }
+
+    // 대화 목록이 없는 에이전트: 고정해 둔 대화 중 지금 열려 있지 않은 것을 보여 준다.
+    if (!agent.history) {
+      for (const pin of agentPins(agent)) {
+        if (openConversations.has(pin.id)) continue;
+        const item = pinAsItem(pin);
+        group.append(
+          historyRow({
+            color: agent.color,
+            title: pin.title,
+            meta: baseName(pin.cwd) || '폴더 알 수 없음',
+            open: false,
+            tooltip: `${pin.title}\n${pin.cwd}`,
+            onClick: (e) => openConversation(item, agent, e.ctrlKey),
+            pin: { active: true, onToggle: () => togglePin(agent, item) },
+          }),
+        );
+      }
     }
 
     if (agent.history) {
@@ -1550,17 +1634,22 @@ function renderAgents() {
       // 부모 대화 아래에 이미 보이는 것은 '다른 도구가 실행한 대화'에서 뺀다.
       const automated = everything.filter((item) => isAutomated(item) && !hasListedParent(item));
       const expanded = state.expanded.has(agent.id);
-      const shown = expanded ? items : items.slice(0, HISTORY_COLLAPSED);
+      // 고정한 대화는 맨 위에 둔다(최근 목록에서 밀려난 것도 저장해 둔 제목과 폴더로 보여 준다).
+      const pinned = agentPins(agent).map(pinAsItem);
+      const pinnedIds = new Set(pinned.map((item) => item.id));
+      const rest = items.filter((item) => !pinnedIds.has(item.id));
+      const shown = [...pinned, ...(expanded ? rest : rest.slice(0, HISTORY_COLLAPSED))];
       for (const item of shown) {
         const openIn = openConversations.get(item.id);
         group.append(
           historyRow({
             color: agent.color,
             title: item.title,
-            meta: `${baseName(item.cwd) || '폴더 알 수 없음'} · ${relativeTime(item.updatedAt)}`,
+            meta: [baseName(item.cwd) || '폴더 알 수 없음', item.updatedAt ? relativeTime(item.updatedAt) : ''].filter(Boolean).join(' · '),
             open: Boolean(openIn),
             tooltip: `${item.title}\n${item.cwd || '폴더 알 수 없음'}\n클릭: 이어서 열기 · Ctrl+클릭: 새 칸에서 열기`,
             onClick: (e) => openConversation(item, agent, e.ctrlKey),
+            pin: { active: pinnedIds.has(item.id), onToggle: () => togglePin(agent, item) },
           }),
         );
         // 이 대화가 띄운 하위 에이전트는 바로 아래에 접어 둔다.
@@ -1587,8 +1676,8 @@ function renderAgents() {
           }
         }
       }
-      if (items.length > HISTORY_COLLAPSED) {
-        const more = el('button', 'h-more', expanded ? '접기' : `더 보기 (${items.length - HISTORY_COLLAPSED})`);
+      if (rest.length > HISTORY_COLLAPSED) {
+        const more = el('button', 'h-more', expanded ? '접기' : `더 보기 (${rest.length - HISTORY_COLLAPSED})`);
         more.addEventListener('click', () => {
           if (expanded) state.expanded.delete(agent.id);
           else state.expanded.add(agent.id);
@@ -1596,7 +1685,7 @@ function renderAgents() {
         });
         group.append(more);
       }
-      if (!items.length) {
+      if (!shown.length) {
         group.append(el('div', 'h-note', state.history ? '대화 기록이 없습니다.' : '기록을 읽는 중…'));
       }
       // 다른 도구가 자동으로 실행한 대화(다른 에이전트의 작업 흐름이 띄운 것 등)는 따로 접어 둔다.

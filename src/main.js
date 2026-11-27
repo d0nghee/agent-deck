@@ -149,6 +149,29 @@ function resumeByIdCommand(agent, id) {
   return null;
 }
 
+const MAX_PINS = 100;
+
+// 고정한 대화 목록을 바로잡는다: 에이전트가 있고 대화 ID 형식이 맞는 것만, 같은 대화는 한 번만.
+function cleanPins(list, agents) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of list) {
+    if (!item || !isResumeId(item.id) || !agents.some((a) => a.id === item.agentId)) continue;
+    const key = `${item.agentId}:${item.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      agentId: item.agentId,
+      kind: typeof item.kind === 'string' ? item.kind.slice(0, 40) : '',
+      id: item.id,
+      title: String(item.title ?? '').slice(0, 200) || '대화',
+      cwd: typeof item.cwd === 'string' ? item.cwd : '',
+    });
+  }
+  return result.slice(0, MAX_PINS);
+}
+
 function cleanPanes(list, agents) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
@@ -243,6 +266,8 @@ function loadConfig() {
     lastUpdateCheck: Number(raw.lastUpdateCheck) || 0,
     // 이 앱이 직접 시작한 대화의 ID. 프로그램이 실행한 대화 중 '내 것'과 '다른 도구의 것'을 가르는 데 쓴다.
     ownConversations: Array.isArray(raw.ownConversations) ? raw.ownConversations.filter(isResumeId).slice(-500) : [],
+    // 고정한 대화(즐겨찾기). 왼쪽 목록 맨 위와 ＋ 메뉴에 나온다.
+    pins: cleanPins(raw.pins, agents),
     // 화면 확대 비율(Ctrl +/-로 조절)
     zoom: clampZoom(raw.zoom),
   };
@@ -504,6 +529,17 @@ function registerIpc() {
     saveConfig();
   });
 
+  // 대화를 고정하거나 고정을 푼다(이미 고정돼 있으면 푼다).
+  ipcMain.handle('pins:toggle', (_e, pin) => {
+    const [clean] = cleanPins([pin], config.agents);
+    if (!clean) throw new Error('고정할 수 없는 대화입니다.');
+    const index = config.pins.findIndex((item) => item.agentId === clean.agentId && item.id === clean.id);
+    if (index >= 0) config.pins.splice(index, 1);
+    else config.pins = cleanPins([clean, ...config.pins], config.agents);
+    saveConfig();
+    return config;
+  });
+
   ipcMain.handle('agents:save', (_e, list) => {
     const agents = cleanAgents(list);
     if (!agents.length) throw new Error('에이전트가 하나 이상 있어야 합니다.');
@@ -515,6 +551,7 @@ function registerIpc() {
     }
     config.agents = agents;
     config.panes = cleanPanes(config.panes, agents);
+    config.pins = cleanPins(config.pins, agents);
     for (const paneId of [...ptys.keys()]) {
       const pane = config.panes.find((p) => p.id === paneId);
       if (!pane || pane.view !== 'terminal') killPty(paneId);
