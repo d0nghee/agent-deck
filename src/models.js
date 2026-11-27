@@ -12,12 +12,53 @@ const { cliEnv } = require('./env');
 // 명령줄에 그대로 들어가는 값이라 글자를 제한한다.
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 
-const CLAUDE_MODELS = [
+// Claude Code가 아는 모델 목록. CLI가 ~/.claude.json에 받아 두는 모델 정보(additionalModelCostsCache)의 이름에서 읽는다.
+// 그 정보가 없으면 최신 모델을 가리키는 별칭만 보여 준다.
+const CLAUDE_ALIASES = [
   { id: 'fable', label: 'Fable' },
   { id: 'opus', label: 'Opus' },
   { id: 'sonnet', label: 'Sonnet' },
   { id: 'haiku', label: 'Haiku' },
 ];
+const CLAUDE_ORDER = ['fable', 'opus', 'sonnet', 'haiku'];
+
+// "claude-fable-5-2" → { name: 'fable', version: [5, 2] }, "claude-haiku-4-5-20251001" → { name: 'haiku', version: [4, 5] }
+function parseClaudeModel(id) {
+  const match = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (!match) return null;
+  return { name: match[1], version: [Number(match[2]), Number(match[3] || 0)] };
+}
+
+function claudeModels() {
+  let ids = [];
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude.json'), 'utf8'));
+    ids = Object.keys(state.additionalModelCostsCache || {});
+  } catch {
+    return CLAUDE_ALIASES;
+  }
+  const known = ids
+    .map((id) => ({ id, parsed: parseClaudeModel(id) }))
+    .filter((item) => item.parsed)
+    .sort((a, b) => {
+      const family = (item) => {
+        const index = CLAUDE_ORDER.indexOf(item.parsed.name);
+        return index < 0 ? CLAUDE_ORDER.length : index;
+      };
+      return (
+        family(a) - family(b) ||
+        a.parsed.name.localeCompare(b.parsed.name) ||
+        b.parsed.version[0] - a.parsed.version[0] ||
+        b.parsed.version[1] - a.parsed.version[1]
+      );
+    })
+    .map(({ id, parsed }) => ({
+      id,
+      label: `${parsed.name[0].toUpperCase()}${parsed.name.slice(1)} ${parsed.version[0]}${parsed.version[1] ? `.${parsed.version[1]}` : ''}`,
+    }));
+  const list = clean(known);
+  return list.length ? list : CLAUDE_ALIASES;
+}
 
 const FLAGS = { claude: '--model', codex: '-m', agy: '--model' };
 
@@ -111,7 +152,7 @@ async function catalog(agents, shell) {
   for (const agent of agents) {
     const family = familyFor(agent);
     if (!family || out[family]) continue;
-    if (family === 'claude') out.claude = CLAUDE_MODELS;
+    if (family === 'claude') out.claude = claudeModels();
     else if (family === 'codex') out.codex = codexModels();
     else if (family === 'agy') out.agy = await agyModels(shell, agent.command);
   }
