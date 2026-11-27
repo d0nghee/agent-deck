@@ -90,7 +90,7 @@ async function installHarness(scope) {
       toast(`hehehe 하네스(${label}) 설치에 실패했습니다.\n${done.detail}`, 12000);
     }
   } catch (error) {
-    toast(`hehehe 하네스(${label}) 설치에 실패했습니다.\n${error.message}`, 12000);
+    toast(`hehehe 하네스(${label}) 설치에 실패했습니다.\n${errorText(error)}`, 12000);
   }
   refreshHarness(false);
 }
@@ -116,6 +116,13 @@ async function runUpdates(force) {
   else if (force) toast('모든 CLI와 hehehe 하네스가 최신 버전입니다.');
   if (!outcome.skipped) refreshHarness(false);
   return outcome;
+}
+
+// 앱 본체에서 넘어온 오류 문구에서 내부 호출 이름("Error invoking remote method ...")을 떼어 낸다.
+function errorText(error) {
+  return String((error && error.message) || error || '')
+    .replace(/^Error invoking remote method '[^']*':\s*/, '')
+    .replace(/^Error:\s*/, '');
 }
 
 function samePath(a, b) {
@@ -410,7 +417,7 @@ function createPane(paneId) {
       // 설정의 보기 방식이 바뀌면 화면 정리 단계에서 이 칸을 새로 만들고 같은 대화를 이어 연다.
       applyConfig(await deck.setPaneView({ paneId, view: isChat ? 'terminal' : 'chat' }));
     } catch (error) {
-      toast(error.message);
+      toast(errorText(error));
     }
   });
 
@@ -627,9 +634,9 @@ async function startPane(pane, options = {}) {
   } catch (error) {
     if (pane.chat) {
       pane.chat.load([]);
-      pane.chat.handle({ type: 'notice', text: `열지 못했습니다: ${error.message}` });
+      pane.chat.handle({ type: 'notice', text: `열지 못했습니다: ${errorText(error)}` });
     } else {
-      pane.term.writeln(`\r\n\x1b[31m실행 실패: ${error.message}\x1b[0m`);
+      pane.term.writeln(`\r\n\x1b[31m실행 실패: ${errorText(error)}\x1b[0m`);
       pane.term.writeln('\x1b[90m폴더 이름을 눌러 다른 폴더를 고르거나 "새로 시작"을 눌러 다시 시도하세요.\x1b[0m');
     }
   }
@@ -673,7 +680,7 @@ async function openPane(agentId, cwd, resumeId) {
   try {
     result = await deck.addPane({ agentId, cwd });
   } catch (error) {
-    toast(error.message);
+    toast(errorText(error));
     return;
   }
   if (resumeId) state.pendingResume.set(result.paneId, resumeId);
@@ -1777,7 +1784,7 @@ function sendPrompt() {
     if (pane.chat) {
       pane.chat.addUser(text, images);
       deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
-        pane.chat.handle({ type: 'turn', state: 'idle', error: error.message });
+        pane.chat.handle({ type: 'turn', state: 'idle', error: errorText(error) });
         setPaneState(pane, { busy: false });
       });
       continue;

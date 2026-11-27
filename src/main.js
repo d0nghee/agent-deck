@@ -152,7 +152,8 @@ function cleanPanes(list, agents) {
       id,
       agentId: item.agentId,
       cwd: item.cwd,
-      conversationId: isResumeId(item.conversationId) ? item.conversationId : null,
+      // 대화 ID는 ID로 이어 열 수 있는 에이전트의 칸에만 남긴다(에이전트 설정이 바뀌면 낡은 ID가 남을 수 있다).
+      conversationId: history.kinds[agent.history] && isResumeId(item.conversationId) ? item.conversationId : null,
       // 보기 방식이 없는 예전 설정은 가능하면 채팅 화면으로 둔다.
       view: supportsChat(agent) && item.view !== 'terminal' ? 'chat' : 'terminal',
       // 예전 설정의 sandbox(Codex 허용 범위)는 mode로 옮긴다. 그 CLI에 없는 값은 기본값이 된다.
@@ -277,11 +278,16 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
   killPty(paneId);
 
   let command = agent.command;
+  const provider = history.kinds[agent.history];
+  if (resumeId && !(command && provider)) {
+    // 대화 ID로 이어 열 수 없는 CLI(대화 기록을 읽지 못하는 에이전트)다. 칸에 예전 ID가 남아 있어도
+    // 실패시키지 않고, 최근 대화 이어 열기 명령이 있으면 그것으로, 없으면 새로 시작한다.
+    resumeId = undefined;
+    resumeLatest = Boolean(agent.resumeCommand);
+  }
   if (resumeId) {
     // 대화 ID는 셸 명령에 들어가므로 형식을 엄격히 확인한다.
     if (!isResumeId(resumeId)) throw new Error('대화 ID 형식이 올바르지 않습니다.');
-    const provider = history.kinds[agent.history];
-    if (!command || !provider) throw new Error('이 에이전트는 대화를 골라 여는 기능을 지원하지 않습니다.');
     command = provider.resume(command, resumeId);
   } else if (resumeLatest) {
     if (!agent.resumeCommand) throw new Error('이 에이전트에는 이어 열기 명령이 설정되어 있지 않습니다.');
