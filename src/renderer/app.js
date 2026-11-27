@@ -1769,7 +1769,8 @@ function startRename(row, id, current) {
 }
 
 // renameId: 대화 ID를 주면 이름을 고치는 버튼이 붙는다.
-function historyRow({ color, title, meta, open, tooltip, onClick, pin, renameId }) {
+// openNew: 참이면 '새 칸에서 열기'를 메뉴에 넣는다(대화를 여는 행).
+function historyRow({ color, title, meta, open, tooltip, onClick, pin, renameId, openNew }) {
   const row = el('div', `h-row ${open ? 'open' : ''}`);
   row.title = tooltip;
   const text = el('div', 'h-text');
@@ -1797,6 +1798,21 @@ function historyRow({ color, title, meta, open, tooltip, onClick, pin, renameId 
     row.append(button);
   }
   row.addEventListener('click', onClick);
+  // 오른쪽 클릭: 이 대화로 할 수 있는 일을 커서 자리에 보여 준다.
+  if (renameId || pin) {
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const items = [{ label: openNew ? '열기' : '이 칸으로 이동', onClick: () => onClick({ ctrlKey: false }) }];
+      if (openNew) items.push({ label: '새 칸에서 열기', onClick: () => onClick({ ctrlKey: true }) });
+      items.push(null);
+      if (renameId) items.push({ label: '이름 바꾸기', onClick: () => startRename(row, renameId, title) });
+      if (pin) items.push({ label: pin.active ? '고정 해제' : '고정', onClick: () => pin.onToggle() });
+      // 메뉴는 기준 요소 아래에 뜨므로, 커서 자리를 기준으로 넘긴다.
+      const at = { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY, width: 0, height: 0 };
+      showMenu({ getBoundingClientRect: () => at }, items);
+    });
+  }
   return row;
 }
 
@@ -1905,6 +1921,7 @@ function renderAgents() {
             color: agent.color,
             title: titleOf(pin),
             renameId: pin.id,
+            openNew: true,
             meta: baseName(pin.cwd) || '폴더 알 수 없음',
             open: false,
             tooltip: `${titleOf(pin)}\n${pin.cwd}`,
@@ -1933,6 +1950,7 @@ function renderAgents() {
             color: agent.color,
             title: titleOf(item),
             renameId: item.id,
+            openNew: true,
             meta: [baseName(item.cwd) || '폴더 알 수 없음', item.updatedAt ? relativeTime(item.updatedAt) : ''].filter(Boolean).join(' · '),
             open: Boolean(openIn),
             tooltip: `${titleOf(item)}\n${item.cwd || '폴더 알 수 없음'}\n클릭: 이어서 열기 · Ctrl+클릭: 새 칸에서 열기`,
@@ -1993,6 +2011,7 @@ function renderAgents() {
               color: agent.color,
               title: titleOf(item),
               renameId: item.id,
+              openNew: true,
               meta: `${baseName(item.cwd) || '폴더 알 수 없음'} · ${relativeTime(item.updatedAt)}`,
               open: Boolean(openConversations.get(item.id)),
               tooltip: `${item.title}\n${item.cwd || '폴더 알 수 없음'}\n자동 실행된 대화 · 클릭: 이어서 열기`,
