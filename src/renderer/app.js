@@ -366,6 +366,31 @@ function createPane(paneId) {
     termHost.addEventListener('focusin', () => setFocus(paneId));
   }
 
+  // 맨 아래로 내리는 버튼. 칸에 마우스를 올렸고, 맨 아래가 아닐 때만 보인다.
+  const toBottom = el('button', 'pane-bottom');
+  toBottom.type = 'button';
+  toBottom.innerHTML =
+    '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v9M4 8.5l4 4 4-4"/></svg>';
+  root.append(toBottom);
+  if (pane.chat) {
+    const view = pane.chat.root;
+    const sync = () => toBottom.classList.toggle('away', view.scrollHeight - view.scrollTop - view.clientHeight > 80);
+    view.addEventListener('scroll', sync, { passive: true });
+    toBottom.addEventListener('click', () => view.scrollTo({ top: view.scrollHeight, behavior: 'smooth' }));
+  } else {
+    const sync = () => {
+      const buffer = pane.term.buffer.active;
+      toBottom.classList.toggle('away', buffer.viewportY < buffer.baseY);
+    };
+    pane.term.onScroll(sync);
+    pane.term.onWriteParsed(sync);
+    pane.termHost.addEventListener('wheel', () => setTimeout(sync, 50), { passive: true });
+    toBottom.addEventListener('click', () => {
+      pane.term.scrollToBottom();
+      sync();
+    });
+  }
+
   root.addEventListener('mousedown', () => setFocus(paneId));
   folder.addEventListener('click', () => changeFolder(pane));
   modeSelect.addEventListener('change', () => changeMode(pane, modeSelect.value));
