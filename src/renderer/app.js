@@ -749,6 +749,7 @@ async function startPane(pane, options = {}) {
   renderAgents();
   try {
     if (pane.chat) {
+      pane.suggestion = '';
       pane.chat.load(
         await deck.openChat({ paneId: pane.id, resumeId: resumeId || null, resumeLatest: continueLatest }),
         Boolean(resumeId || continueLatest),
@@ -1514,6 +1515,25 @@ window.addEventListener('focus', () => {
   }
 });
 
+// ---------- 예상 질문 ----------
+// 에이전트가 예측한 "다음에 보낼 말"을 입력창의 안내 글 자리에 보여 준다. 입력창이 비어 있을 때 Tab으로 채운다.
+// 대상이 한 칸일 때만, 그 칸이 쉬고 있을 때만 보인다. 자동으로 보내지는 않는다.
+let defaultPlaceholder = null;
+
+function currentSuggestion() {
+  if (state.targets.size !== 1) return '';
+  const pane = state.panes.get([...state.targets][0]);
+  return pane && pane.chat && !pane.busy && pane.suggestion ? pane.suggestion : '';
+}
+
+function updatePromptHint() {
+  const prompt = $('#prompt');
+  if (defaultPlaceholder === null) defaultPlaceholder = prompt.placeholder;
+  const suggestion = currentSuggestion();
+  prompt.placeholder = suggestion ? `${suggestion}    ⇥ Tab` : defaultPlaceholder;
+  prompt.classList.toggle('suggested', Boolean(suggestion));
+}
+
 deck.onChatEvent(({ paneId, event }) => {
   const pane = state.panes.get(paneId);
   if (!pane || !pane.chat) return;
@@ -1532,12 +1552,19 @@ deck.onChatEvent(({ paneId, event }) => {
     recordUsage(paneId, event.usage);
     return;
   }
+  if (event.type === 'suggestion') {
+    pane.suggestion = event.text || '';
+    updatePromptHint();
+    return;
+  }
   pane.chat.handle(event);
   if (event.type === 'turn') {
     if (event.state === 'running') {
+      pane.suggestion = '';
       setPaneState(pane, { busy: true, attention: false });
     } else {
       setPaneState(pane, { busy: false, attention: !document.hasFocus() });
+      updatePromptHint();
       notifyAway(pane, event.error ? `응답이 중단되었습니다: ${event.error}` : '응답이 끝났습니다.');
       refreshHistory();
       refreshSubs(pane);
@@ -1945,6 +1972,7 @@ async function openConversation(item, agent, forceNewPane) {
 // ---------- 입력창 ----------
 
 function renderTargets() {
+  updatePromptHint();
   const box = $('#targets');
   box.replaceChildren();
   const send = $('#send');
@@ -2612,6 +2640,14 @@ async function init() {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendPrompt();
+    } else if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && e.target.value === '') {
+      // 비어 있을 때 Tab: 예상 질문을 입력창에 채운다(보내지는 않는다).
+      const suggestion = currentSuggestion();
+      if (suggestion) {
+        e.preventDefault();
+        e.target.value = suggestion;
+        e.target.dispatchEvent(new Event('input', { bubbles: true }));
+      }
     }
   });
 

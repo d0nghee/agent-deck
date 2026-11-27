@@ -689,6 +689,10 @@ body {
   cursor: text;
 }
 
+#prompt.suggested::placeholder {
+  color: color-mix(in srgb, var(--text) 55%, transparent);
+}
+
 .link-tip {
   position: fixed;
   z-index: 60;

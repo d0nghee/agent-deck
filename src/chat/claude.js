@@ -113,6 +113,10 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
             : (block.content || []).map((part) => (part && typeof part.text === 'string' ? part.text : '')).join('');
         emit({ type: 'tool', id: block.tool_use_id, status: block.is_error ? 'error' : 'done', output });
       }
+    } else if (record.type === 'prompt_suggestion') {
+      // 다음 단계가 뻔하지 않으면 CLI가 아무것도 보내지 않는다.
+      const text = typeof record.suggestion === 'string' ? record.suggestion.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+      if (text) emit({ type: 'suggestion', text });
     } else if (record.type === 'result') {
       emit({ type: 'usage', usage: usageFromResult(record) });
       finishTurn(record.is_error ? String(record.result || record.subtype || '오류가 발생했습니다.') : '');
@@ -136,8 +140,11 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
       'mcp__deck__approve',
     ];
     args.push(...getModeArgs());
+    // 턴이 끝날 때마다 다음에 보낼 법한 말을 예측해 보내 달라고 한다(prompt_suggestion 메시지).
+    args.push('--prompt-suggestions', 'true');
     if (sessionId) args.push('--resume', sessionId);
-    const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
+    // 예측은 이 환경 변수까지 켜야 실제로 만들어진다(옵션만으로는 오지 않는다).
+    const proc = spawnCli(resolved, args, { cwd, env: { ...cliEnv(), CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true' } });
     child = proc;
     stderrTail = '';
     readJsonLines(proc.stdout, onRecord);
