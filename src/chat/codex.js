@@ -13,7 +13,8 @@ const codexHistory = require('../history/codex');
 const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
 // getMode(): 지금 칸에 설정된 모드(샌드박스 범위). modes.js에서 검증된 값이 온다.
-function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, tempDir, paneId }) {
+// getModelArgs(): 지금 칸에 설정된 모델 인자(['-m', 모델] 또는 빈 배열). models.js에서 검증된 값이 온다.
+function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, getModelArgs = () => [], tempDir, paneId }) {
   let child = null;
   let threadId = conversationId || null;
   let running = false;
@@ -137,7 +138,7 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, t
         const args = threadId ? ['exec', 'resume', threadId] : ['exec'];
         // -i는 여러 값을 받으므로 파일마다 따로 적고, 프롬프트 자리('-')와 붙지 않게 다른 옵션 앞에 둔다.
         for (const file of saveImages(images)) args.push('-i', file);
-        args.push('--json', '--skip-git-repo-check', '-c', `sandbox_mode=${getMode()}`, '-');
+        args.push(...getModelArgs(), '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${getMode()}`, '-');
         const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
         child = proc;
         stderrTail = '';

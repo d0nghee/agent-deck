@@ -1017,6 +1017,11 @@ body {
   flex: none;
 }
 
+.pane-model {
+  color: var(--text);
+  max-width: 150px;
+}
+
 .pane-mode option {
   background: var(--panel-2);
   color: var(--text);

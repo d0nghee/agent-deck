@@ -21,6 +21,7 @@ const state = {
   focusedId: null, // 마지막으로 선택한 칸. 위쪽 제목과 Git 패널이 이 칸의 폴더를 따른다.
   pendingResume: new Map(), // 새로 만든 칸이 처음 실행될 때 이어 열 대화 ID
   historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
+  modelCatalog: {}, // CLI 종류별 모델 목록 { claude: [{ id, label }], ... }
   modeCatalog: {}, // CLI 종류별 모드 목록 { claude: { modes: [{ id, label }], fallback }, ... }
   history: null, // 모든 폴더의 예전 대화 [{ kind, id, title, cwd, updatedAt }]. 아직 못 읽었으면 null
   expanded: new Set(), // 대화 목록을 모두 펼친 에이전트
@@ -251,6 +252,8 @@ function createPane(paneId) {
   const folder = el('button', 'pane-folder');
   const modeSelect = el('select', 'pane-mode hidden');
   modeSelect.setAttribute('aria-label', '모드');
+  const modelSelect = el('select', 'pane-mode pane-model hidden');
+  modelSelect.setAttribute('aria-label', '모델');
   const status = el('span', 'pane-state', '');
   const usageChip = el('button', 'pane-usage hidden');
   usageChip.setAttribute('aria-label', '사용량');
@@ -273,7 +276,7 @@ function createPane(paneId) {
   close.title = '이 칸 닫기';
   // 칸이 좁으면 버튼 묶음이 아랫줄로 내려가고, 이름과 폴더는 항상 보인다.
   const titleBox = el('div', 'pane-title');
-  titleBox.append(name, folder, modeSelect, usageChip, status);
+  titleBox.append(name, folder, modelSelect, modeSelect, usageChip, status);
   const actions = el('div', 'pane-actions');
   actions.append(handoff, resume, restart, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
@@ -287,6 +290,7 @@ function createPane(paneId) {
     name,
     folder,
     modeSelect,
+    modelSelect,
     viewToggle,
     subButton,
     subStrip,
@@ -394,6 +398,7 @@ function createPane(paneId) {
   root.addEventListener('mousedown', () => setFocus(paneId));
   folder.addEventListener('click', () => changeFolder(pane));
   modeSelect.addEventListener('change', () => changeMode(pane, modeSelect.value));
+  modelSelect.addEventListener('change', () => changeModel(pane, modelSelect.value));
 
   handoff.addEventListener('click', () => {
     const picked = isChat
@@ -573,8 +578,66 @@ function chatKind(agent) {
   return commandName(agent) === 'agy' ? 'agy' : '';
 }
 
+function loadModelCatalog() {
+  deck
+    .modelCatalog()
+    .then((catalog) => {
+      state.modelCatalog = catalog || {};
+      for (const pane of state.panes.values()) {
+        const entry = entryOf(pane.id);
+        if (entry) renderModelSelect(pane, agentOf(entry.agentId), entry);
+      }
+    })
+    .catch(() => {});
+}
+
+function modelFamily(agent) {
+  const name = commandName(agent);
+  if (['claude', 'codex', 'agy'].includes(name)) return name;
+  return agent.history === 'claude' || agent.history === 'codex' ? agent.history : '';
+}
+
+// 칸 머리글의 모델 선택. 첫 항목은 그 CLI의 설정을 그대로 쓰는 "기본 모델"이다.
+function renderModelSelect(pane, agent, entry) {
+  const family = modelFamily(agent);
+  pane.modelSelect.classList.toggle('hidden', !family);
+  if (!family) return;
+  const list = [{ id: '', label: '기본 모델' }, ...(state.modelCatalog[family] || [])];
+  // 목록에 없는 모델이 저장돼 있으면(목록을 아직 못 받았거나 바뀐 경우) 그 값도 보여 준다.
+  if (entry.model && !list.some((item) => item.id === entry.model)) list.push({ id: entry.model, label: entry.model });
+  const wanted = list.map((item) => item.id).join('|');
+  if (pane.modelSelect.dataset.models !== wanted) {
+    pane.modelSelect.replaceChildren(
+      ...list.map((item) => {
+        const option = el('option', '', item.label);
+        option.value = item.id;
+        return option;
+      }),
+    );
+    pane.modelSelect.dataset.models = wanted;
+  }
+  pane.modelSelect.value = entry.model || '';
+}
+
+// 모델을 바꾼다. 적용 시점은 모드와 같다(채팅 칸은 다음 메시지부터, 터미널 칸은 CLI를 다시 띄울 때).
+async function changeModel(pane, model) {
+  const before = entryOf(pane.id);
+  const previous = before ? before.model : '';
+  state.config = await deck.setPaneModel({ paneId: pane.id, model });
+  const entry = entryOf(pane.id);
+  if (!entry) return;
+  const agent = agentOf(entry.agentId);
+  renderModelSelect(pane, agent, entry);
+  if (pane.chat || entry.model === previous) return;
+  if (!deck.confirm(`"${paneLabel(pane.id)}" 칸의 CLI를 다시 시작해 모델을 적용할까요?`)) return;
+  if (entry.conversationId) startPane(pane, { resumeId: entry.conversationId });
+  else if (agent.resumeCommand) startPane(pane, { resumeLatest: true });
+  else startPane(pane);
+}
+
 // 칸 머리글의 모드 선택: 그 에이전트의 CLI가 가진 모드만 보여 주고, 모드가 없는 CLI면 숨긴다.
 function renderModeSelect(pane, agent, entry) {
+  renderModelSelect(pane, agent, entry);
   const family = state.modeCatalog[modeFamily(agent)];
   pane.modeSelect.classList.toggle('hidden', !family);
   if (!family) return;
@@ -2234,6 +2297,7 @@ async function init() {
   state.config = await deck.getConfig();
   state.historyKinds = await deck.historyKinds();
   state.modeCatalog = await deck.modeCatalog();
+  loadModelCatalog();
 
   setupMenubar();
   $('#manage-agents').addEventListener('click', openAgentsModal);

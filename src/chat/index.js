@@ -18,6 +18,7 @@ const { createClaudeChat } = require('./claude');
 const { createCodexChat } = require('./codex');
 const { createAgyChat } = require('./agy');
 const modes = require('../modes');
+const models = require('../models');
 
 // 그 에이전트를 채팅 화면으로 구동할 드라이버 종류. 없으면 빈 문자열(터미널 화면만 가능).
 // Claude와 Codex는 에이전트의 "대화 기록" 설정으로, Antigravity는 실행 명령(agy)으로 가린다.
@@ -113,16 +114,16 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
         pipePath,
         tempDir,
         nodePath,
-        getModeArgs: () => modes.launchArgs(agent.command, pane.mode),
+        getModeArgs: () => [...modes.launchArgs(agent.command, pane.mode), ...models.launchArgs(agent, pane.model)],
       });
     } else if (kind === 'codex') {
       // Codex 채팅은 허용 범위를 -c sandbox_mode로 넘긴다. 명령이 codex가 아니어도 그 목록에서 고른다.
-      chat = createCodexChat({ ...common, getMode: () => modes.normalize('codex', pane.mode), tempDir, paneId: pane.id });
+      chat = createCodexChat({ ...common, getMode: () => modes.normalize('codex', pane.mode), getModelArgs: () => models.launchArgs(agent, pane.model), tempDir, paneId: pane.id });
     } else if (kind === 'agy') {
       chat = createAgyChat({
         ...common,
         continueLatest: Boolean(options.continueLatest),
-        getModeArgs: () => modes.launchArgs(agent.command, pane.mode),
+        getModeArgs: () => [...modes.launchArgs(agent.command, pane.mode), ...models.launchArgs(agent, pane.model)],
       });
     } else {
       throw new Error('이 에이전트는 채팅 화면을 지원하지 않습니다.');

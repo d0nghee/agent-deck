@@ -13,6 +13,7 @@ const { probeClaudeLimits } = require('./chat/claude-usage');
 const { cliEnv } = require('./env');
 const { createChatManager, chatKind } = require('./chat');
 const modes = require('./modes');
+const models = require('./models');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -193,6 +194,7 @@ function cleanPanes(list, agents) {
       view: supportsChat(agent) && item.view !== 'terminal' ? 'chat' : 'terminal',
       // 예전 설정의 sandbox(Codex 허용 범위)는 mode로 옮긴다. 그 CLI에 없는 값은 기본값이 된다.
       mode: modes.normalize(agent.command, item.mode !== undefined ? item.mode : item.sandbox),
+      model: models.normalize(agent, item.model),
     });
   }
   return result;
@@ -343,7 +345,9 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
   }
 
   // 칸의 모드를 실행 인자로 붙인다(고정 목록에서 나온 값만 들어간다).
-  if (command) command = [command, ...modes.launchArgs(agent.command, pane.mode)].join(' ');
+  if (command) {
+    command = [command, ...modes.launchArgs(agent.command, pane.mode), ...models.launchArgs(agent, pane.model)].join(' ');
+  }
   const args = command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo'];
   const proc = pty.spawn(config.shell, args, {
     name: 'xterm-256color',
@@ -495,6 +499,7 @@ function registerIpc() {
       conversationId: null,
       view: supportsChat(agent) ? 'chat' : 'terminal',
       mode: modes.normalize(agent.command, undefined),
+      model: '',
     };
     config.panes.push(pane);
     rememberFolder(cwd);
@@ -621,6 +626,20 @@ function registerIpc() {
     return config;
   });
   ipcMain.handle('modes:catalog', () => modes.catalog());
+
+  // 칸의 모델을 바꾼다. 적용 시점은 모드와 같다.
+  ipcMain.handle('pane:setModel', (_e, { paneId, model }) => {
+    const pane = findPane(paneId);
+    const agent = config.agents.find((a) => a.id === pane.agentId);
+    const next = models.normalize(agent, model);
+    if (pane.model !== next) {
+      pane.model = next;
+      saveConfig();
+      chatManager.modeChanged(paneId);
+    }
+    return config;
+  });
+  ipcMain.handle('models:catalog', () => models.catalog(config.agents, config.shell));
 
   // 채팅 칸을 연다: 대화를 바꾸거나(resumeId) 새 대화로 비우고, 예전 대화면 그 내용을 돌려준다.
   // resumeLatest: 대화 ID를 모르는 채로 그 폴더의 가장 최근 대화를 이어 연다(Antigravity).
