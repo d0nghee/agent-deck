@@ -333,6 +333,10 @@ function createPane(paneId) {
       },
       onLatest: () => showLatest(pane),
       onCheckPaths: (paths) => deck.checkPaths({ paneId, paths }),
+      onOpenUrl: async (url) => {
+        const result = await deck.openLink(url);
+        if (!result || !result.ok) toast('열 수 없는 주소입니다.', 2000);
+      },
       onOpenPath: async (target, reveal) => {
         const result = await deck.openPath({ paneId, path: target, reveal });
         if (!result || !result.ok) toast('파일을 찾을 수 없습니다.', 2000);

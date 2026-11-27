@@ -108,4 +108,52 @@ async function open(cwd, raw, reveal, shell) {
   return { ok: true, how: 'default', path: target.full };
 }
 
-module.exports = { resolve, check, open, findEditor, NEVER_LAUNCH };
+// ---- 웹 주소 ----
+
+// http/https 주소만 받는다. 다듬은 주소를 돌려주고, 받을 수 없으면 null.
+function webUrl(raw) {
+  if (typeof raw !== 'string' || raw.length > 2000) return null;
+  let url;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (!url.hostname) return null;
+  return url.href;
+}
+
+// Chrome 실행 파일. 없으면 null.
+let chrome;
+function findChrome() {
+  if (chrome !== undefined) return chrome;
+  chrome = null;
+  const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean);
+  for (const root of roots) {
+    const exe = path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe');
+    if (fs.existsSync(exe)) {
+      chrome = exe;
+      break;
+    }
+  }
+  return chrome;
+}
+
+// 웹 주소를 Chrome으로 연다(주소 하나만 인자로 넘겨 직접 띄운다). Chrome이 없으면 기본 브라우저로.
+// launch는 시험할 때 바꿔 넣는다.
+async function openWeb(raw, shell, launch = spawn) {
+  const url = webUrl(raw);
+  if (!url) return { ok: false };
+  const exe = findChrome();
+  if (exe) {
+    const child = launch(exe, [url], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => {});
+    child.unref();
+    return { ok: true, how: 'chrome', url };
+  }
+  await shell.openExternal(url);
+  return { ok: true, how: 'default', url };
+}
+
+module.exports = { resolve, check, open, findEditor, NEVER_LAUNCH, webUrl, findChrome, openWeb };

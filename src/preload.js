@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('deck', {
   transcript: (args) => ipcRenderer.invoke('history:transcript', args),
   checkPaths: (args) => ipcRenderer.invoke('file:check', args),
   openPath: (args) => ipcRenderer.invoke('file:open', args),
+  openLink: (url) => ipcRenderer.invoke('link:open', url),
   transcriptPage: (args) => ipcRenderer.invoke('history:page', args),
   transcriptAt: (args) => ipcRenderer.invoke('history:pageAt', args),
   searchConversation: (args) => ipcRenderer.invoke('history:search', args),

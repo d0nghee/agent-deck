@@ -249,6 +249,10 @@ function createChatView(handlers) {
 
   function linkPaths(node) {
     const pairs = [];
+    // 웹 주소는 어디로 가는지 커서를 올리면 보이게 한다.
+    for (const link of node.querySelectorAll('a[href]')) {
+      if (!link.title) link.title = link.getAttribute('href');
+    }
     for (const link of node.querySelectorAll('a[data-path]')) {
       let target = link.dataset.path || '';
       if (/%[0-9A-Fa-f]{2}/.test(target)) {
@@ -302,8 +306,13 @@ function createChatView(handlers) {
       if (handlers.onOpenPath) handlers.onOpenPath(link.dataset.path, reveal || e.ctrlKey);
       return;
     }
-    // 그 밖의 링크는 창 안에서 열리지 않게 막는다.
-    if (e.type === 'click' && e.target.closest && e.target.closest('.md a[href]')) e.preventDefault();
+    // 웹 주소는 브라우저로 넘기고, 창 안에서는 열리지 않게 한다.
+    const anchor = e.type === 'click' && e.target.closest ? e.target.closest('a[href]') : null;
+    if (anchor && root.contains(anchor)) {
+      e.preventDefault();
+      const href = anchor.getAttribute('href') || '';
+      if (/^https?:\/\//i.test(href) && handlers.onOpenUrl) handlers.onOpenUrl(href);
+    }
   }
   root.addEventListener('click', (e) => onPathClick(e, false));
   root.addEventListener('contextmenu', (e) => {

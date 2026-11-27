@@ -506,6 +506,8 @@ function registerIpc() {
     const pane = config.panes.find((item) => item.id === paneId);
     return pane ? fileLinks.check(pane.cwd, paths) : [];
   });
+  // 답변 속 웹 주소(http/https)를 Chrome으로 연다.
+  ipcMain.handle('link:open', (_e, url) => fileLinks.openWeb(url, shell));
   ipcMain.handle('file:open', (_e, { paneId, path: raw, reveal }) => {
     const pane = config.panes.find((item) => item.id === paneId);
     if (!pane) return { ok: false };
