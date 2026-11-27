@@ -332,6 +332,11 @@ function createPane(paneId) {
         return deck.transcriptAt({ kind: agent.history, id: entry.conversationId, offset: after });
       },
       onLatest: () => showLatest(pane),
+      onCheckPaths: (paths) => deck.checkPaths({ paneId, paths }),
+      onOpenPath: async (target, reveal) => {
+        const result = await deck.openPath({ paneId, path: target, reveal });
+        if (!result || !result.ok) toast('파일을 찾을 수 없습니다.', 2000);
+      },
       onOpenSubagent: (toolUseId, input) => openSubagentByTool(pane, toolUseId, input),
     });
     root.append(head, subStrip, buildPaneSearch(pane), pane.chat.root);

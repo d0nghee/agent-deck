@@ -14,6 +14,7 @@ const { cliEnv } = require('./env');
 const { createChatManager, chatKind } = require('./chat');
 const modes = require('./modes');
 const models = require('./models');
+const fileLinks = require('./file-links');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -499,6 +500,17 @@ function registerIpc() {
     return picked.canceled || !picked.filePaths[0] ? null : picked.filePaths[0];
   });
   ipcMain.handle('folder:exists', (_e, dir) => isDirectory(dir));
+
+  // 채팅 화면의 파일 경로: 있는 것만 링크가 되고, 누르면 연다(실행은 하지 않는다. file-links.js 참고).
+  ipcMain.handle('file:check', (_e, { paneId, paths }) => {
+    const pane = config.panes.find((item) => item.id === paneId);
+    return pane ? fileLinks.check(pane.cwd, paths) : [];
+  });
+  ipcMain.handle('file:open', (_e, { paneId, path: raw, reveal }) => {
+    const pane = config.panes.find((item) => item.id === paneId);
+    if (!pane) return { ok: false };
+    return fileLinks.open(pane.cwd, raw, Boolean(reveal), shell);
+  });
 
   ipcMain.handle('pane:add', (_e, { agentId, cwd }) => {
     if (!config.agents.some((a) => a.id === agentId)) throw new Error('에이전트를 찾을 수 없습니다.');

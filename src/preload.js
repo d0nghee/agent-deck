@@ -63,6 +63,8 @@ contextBridge.exposeInMainWorld('deck', {
   subagents: (args) => ipcRenderer.invoke('history:subagents', args),
   subTranscript: (args) => ipcRenderer.invoke('history:subTranscript', args),
   transcript: (args) => ipcRenderer.invoke('history:transcript', args),
+  checkPaths: (args) => ipcRenderer.invoke('file:check', args),
+  openPath: (args) => ipcRenderer.invoke('file:open', args),
   transcriptPage: (args) => ipcRenderer.invoke('history:page', args),
   transcriptAt: (args) => ipcRenderer.invoke('history:pageAt', args),
   searchConversation: (args) => ipcRenderer.invoke('history:search', args),

@@ -210,6 +210,88 @@ function createChatView(handlers) {
     root.scrollTop = root.scrollHeight;
   }
 
+  // ---- 파일 경로 링크 ----
+  // 글 속의 경로(링크, `코드`)와 도구 카드의 파일 경로 가운데, 실제로 있는 것만 누를 수 있게 만든다.
+  const PATH_LIKE = /^[^\s<>"|?*]{1,300}$/;
+  const HAS_EXTENSION = /\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?|#L\d+)?$/;
+
+  async function markExisting(pairs) {
+    if (!pairs.length || !handlers.onCheckPaths) return;
+    let found = [];
+    try {
+      found = (await handlers.onCheckPaths(pairs.map((pair) => pair.path))) || [];
+    } catch {
+      return;
+    }
+    pairs.forEach((pair, index) => {
+      if (!found[index]) return;
+      pair.node.classList.add('file-link');
+      pair.node.dataset.path = pair.path;
+    });
+  }
+
+  function linkPaths(node) {
+    const pairs = [];
+    for (const link of node.querySelectorAll('a[href]')) {
+      const href = link.getAttribute('href') || '';
+      if (/^(https?:|mailto:|#)/i.test(href)) continue;
+      let target = href;
+      try {
+        target = decodeURIComponent(href);
+      } catch {
+        // 그대로 쓴다
+      }
+      if (PATH_LIKE.test(target)) pairs.push({ node: link, path: target });
+    }
+    for (const code of node.querySelectorAll('code')) {
+      if (code.closest('pre') || code.closest('a')) continue;
+      const text = code.textContent.trim();
+      if (PATH_LIKE.test(text) && (/[\\/]/.test(text) || HAS_EXTENSION.test(text))) pairs.push({ node: code, path: text });
+    }
+    markExisting(pairs.slice(0, 60));
+  }
+
+  const FILE_TOOLS = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'file_change']);
+
+  function linkToolPaths(detail, name, input) {
+    if (!FILE_TOOLS.has(name) || !input || typeof input !== 'object') return;
+    const changes = Array.isArray(input.changes) ? input.changes.filter((change) => change && typeof change.path === 'string') : [];
+    const single = input.file_path || input.path || input.notebook_path;
+    const pairs = [];
+    if (changes.length) {
+      detail.replaceChildren();
+      changes.forEach((change, index) => {
+        if (index) detail.append(', ');
+        if (change.kind) detail.append(`${change.kind} `);
+        const span = chatEl('span', 'file-ref', change.path);
+        detail.append(span);
+        pairs.push({ node: span, path: change.path });
+      });
+    } else if (typeof single === 'string' && single) {
+      const span = chatEl('span', 'file-ref', single);
+      detail.replaceChildren(span);
+      pairs.push({ node: span, path: single });
+    }
+    markExisting(pairs.slice(0, 20));
+  }
+
+  // 누르면 연다. Ctrl+클릭이나 오른쪽 클릭은 폴더에서 보여 준다.
+  function onPathClick(e, reveal) {
+    const link = e.target.closest ? e.target.closest('.file-link') : null;
+    if (link && root.contains(link)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (handlers.onOpenPath) handlers.onOpenPath(link.dataset.path, reveal || e.ctrlKey);
+      return;
+    }
+    // 그 밖의 링크는 창 안에서 열리지 않게 막는다.
+    if (e.type === 'click' && e.target.closest && e.target.closest('.md a[href]')) e.preventDefault();
+  }
+  root.addEventListener('click', (e) => onPathClick(e, false));
+  root.addEventListener('contextmenu', (e) => {
+    if (e.target.closest && e.target.closest('.file-link')) onPathClick(e, true);
+  });
+
   function renderItems(items) {
     for (const item of items) {
       if (item.type === 'user') addUser(item.text);
@@ -404,6 +486,7 @@ function createChatView(handlers) {
     const body = streaming ? streaming.node : assistantNode();
     streaming = null;
     fillMarkdown(body, text);
+    linkPaths(body);
     lastAssistant = text;
     if (stick) scrollToEnd();
   }
@@ -457,6 +540,7 @@ function createChatView(handlers) {
       tool.title.textContent = described.title;
       tool.detail.textContent = described.detail;
       tool.detail.title = described.detail;
+      linkToolPaths(tool.detail, event.name, event.input);
       tool.body.textContent = described.body;
       tool.body.classList.toggle('hidden', !described.body);
       // 하위 에이전트를 띄운 도구에는 그 에이전트의 대화를 여는 버튼을 붙인다.

@@ -682,6 +682,18 @@ body {
   font-size: 11px;
 }
 
+.file-link {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+}
+
+.file-link:hover {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+
 .search-mark {
   background: color-mix(in srgb, var(--warn) 45%, transparent);
   color: inherit;
