@@ -10,7 +10,7 @@ const { updateAll } = require('./updater');
 const harness = require('./harness');
 const { probeClaudeLimits } = require('./chat/claude-usage');
 const { cliEnv } = require('./env');
-const { createChatManager, CHAT_KINDS } = require('./chat');
+const { createChatManager, chatKind } = require('./chat');
 const modes = require('./modes');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
@@ -136,7 +136,17 @@ function cleanAgents(list) {
 
 // 채팅 화면을 쓸 수 있는 에이전트인지(구조화된 출력 모드가 있는 CLI)
 function supportsChat(agent) {
-  return Boolean(agent && agent.command && CHAT_KINDS.includes(agent.history));
+  return Boolean(chatKind(agent));
+}
+
+// 대화 ID로 이어 여는 터미널 명령. 그 에이전트가 ID로 이어 열 수 없으면 null.
+// 대화 기록을 읽는 CLI는 그 모듈이, Antigravity는 --conversation 옵션이 맡는다.
+function resumeByIdCommand(agent, id) {
+  if (!agent || !agent.command) return null;
+  const provider = history.kinds[agent.history];
+  if (provider) return provider.resume(agent.command, id);
+  if (chatKind(agent) === 'agy') return `${agent.command} --conversation ${id}`;
+  return null;
 }
 
 function cleanPanes(list, agents) {
@@ -153,7 +163,8 @@ function cleanPanes(list, agents) {
       agentId: item.agentId,
       cwd: item.cwd,
       // 대화 ID는 ID로 이어 열 수 있는 에이전트의 칸에만 남긴다(에이전트 설정이 바뀌면 낡은 ID가 남을 수 있다).
-      conversationId: history.kinds[agent.history] && isResumeId(item.conversationId) ? item.conversationId : null,
+      conversationId:
+        isResumeId(item.conversationId) && resumeByIdCommand(agent, item.conversationId) ? item.conversationId : null,
       // 보기 방식이 없는 예전 설정은 가능하면 채팅 화면으로 둔다.
       view: supportsChat(agent) && item.view !== 'terminal' ? 'chat' : 'terminal',
       // 예전 설정의 sandbox(Codex 허용 범위)는 mode로 옮긴다. 그 CLI에 없는 값은 기본값이 된다.
@@ -194,11 +205,19 @@ function loadConfig() {
     }
     migrations.geminiToAntigravity = true;
   }
+  // Antigravity에 채팅 화면이 생기기 전에 열어 둔 칸은 터미널로 저장돼 있다. 한 번만 채팅 화면으로 바꾼다.
+  const switchAgyToChat = !migrations.agyChatView;
+  migrations.agyChatView = true;
 
   let panes;
   let recentFolders = Array.isArray(raw.recentFolders) ? raw.recentFolders.filter((f) => typeof f === 'string') : [];
   if (Array.isArray(raw.panes)) {
     panes = cleanPanes(raw.panes, agents);
+    if (switchAgyToChat) {
+      for (const pane of panes) {
+        if (chatKind(agents.find((a) => a.id === pane.agentId)) === 'agy') pane.view = 'chat';
+      }
+    }
   } else {
     // 예전 형식(폴더별 세션)에서 넘어오는 경우: 보고 있던 세션의 칸만 옮기고, 나머지 폴더는 최근 폴더로 남긴다.
     const sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).filter((s) => s && typeof s.cwd === 'string');
@@ -278,8 +297,7 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
   killPty(paneId);
 
   let command = agent.command;
-  const provider = history.kinds[agent.history];
-  if (resumeId && !(command && provider)) {
+  if (resumeId && !(isResumeId(resumeId) && resumeByIdCommand(agent, resumeId))) {
     // 대화 ID로 이어 열 수 없는 CLI(대화 기록을 읽지 못하는 에이전트)다. 칸에 예전 ID가 남아 있어도
     // 실패시키지 않고, 최근 대화 이어 열기 명령이 있으면 그것으로, 없으면 새로 시작한다.
     resumeId = undefined;
@@ -287,8 +305,7 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
   }
   if (resumeId) {
     // 대화 ID는 셸 명령에 들어가므로 형식을 엄격히 확인한다.
-    if (!isResumeId(resumeId)) throw new Error('대화 ID 형식이 올바르지 않습니다.');
-    command = provider.resume(command, resumeId);
+    command = resumeByIdCommand(agent, resumeId);
   } else if (resumeLatest) {
     if (!agent.resumeCommand) throw new Error('이 에이전트에는 이어 열기 명령이 설정되어 있지 않습니다.');
     command = agent.resumeCommand;
@@ -533,7 +550,8 @@ function registerIpc() {
   ipcMain.handle('modes:catalog', () => modes.catalog());
 
   // 채팅 칸을 연다: 대화를 바꾸거나(resumeId) 새 대화로 비우고, 예전 대화면 그 내용을 돌려준다.
-  ipcMain.handle('chat:open', (_e, { paneId, resumeId }) => {
+  // resumeLatest: 대화 ID를 모르는 채로 그 폴더의 가장 최근 대화를 이어 연다(Antigravity).
+  ipcMain.handle('chat:open', (_e, { paneId, resumeId, resumeLatest }) => {
     const pane = findPane(paneId);
     const agent = config.agents.find((a) => a.id === pane.agentId);
     if (pane.view !== 'chat' || !supportsChat(agent)) throw new Error('채팅 화면을 쓸 수 없는 칸입니다.');
@@ -542,9 +560,11 @@ function registerIpc() {
     chatManager.close(paneId);
     pane.conversationId = resumeId || null;
     saveConfig();
-    if (!resumeId) return [];
+    if (!resumeId && resumeLatest) chatManager.ensure(pane, agent, { continueLatest: true });
+    const provider = history.kinds[agent.history];
+    if (!resumeId || !provider) return [];
     try {
-      return history.kinds[agent.history].transcript(resumeId);
+      return provider.transcript(resumeId);
     } catch {
       return [];
     }

@@ -5,7 +5,6 @@ const IDLE_MS = 4000; // 출력이 이만큼 멈추면 "완료 또는 입력 대
 const GIT_POLL_MS = 5000;
 const HISTORY_POLL_MS = 15000;
 const HISTORY_COLLAPSED = 8; // 에이전트마다 기본으로 보여 줄 대화 수
-const CHAT_KINDS = ['claude', 'codex']; // 채팅 화면을 쓸 수 있는 CLI 종류
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, className, text) => {
@@ -497,8 +496,8 @@ function syncPanes() {
     pane.folder.textContent = baseName(entry.cwd) || entry.cwd;
     pane.folder.title = `${entry.cwd}\n클릭하면 이 칸의 작업 폴더를 바꿉니다`;
     if (pane.chat) pane.chat.setAgent(agent.name, agent.color);
-    const chatCapable = Boolean(agent.command) && CHAT_KINDS.includes(agent.history);
-    pane.resumeButton.classList.toggle('hidden', pane.chat ? !agent.history : !agent.resumeCommand);
+    const chatCapable = Boolean(chatKind(agent));
+    pane.resumeButton.classList.toggle('hidden', pane.chat ? !(agent.history || chatKind(agent) === 'agy') : !agent.resumeCommand);
     pane.viewToggle.classList.toggle('hidden', !chatCapable);
     renderModeSelect(pane, agent, entry);
     renderUsageChip(pane);
@@ -523,19 +522,30 @@ function syncPanes() {
   setTimeout(settle, 30);
 }
 
-// 실행 명령의 첫 단어로 CLI 종류를 가린다(main의 modes.js와 같은 규칙).
-function modeFamily(agent) {
+// 실행 명령의 첫 단어(예: "claude --model x" → claude). main의 modes.js와 같은 규칙이다.
+function commandName(agent) {
   const first = String(agent.command || '')
     .trim()
     .split(/\s+/)[0];
-  const name = first
+  return first
     .split(/[\\/]/)
     .pop()
     .replace(/\.(exe|cmd|bat|ps1)$/i, '')
     .toLowerCase();
+}
+
+function modeFamily(agent) {
+  const name = commandName(agent);
   // Codex 채팅은 명령 이름과 상관없이 허용 범위를 모드로 쓴다.
   if (!state.modeCatalog[name] && agent.history === 'codex') return 'codex';
   return state.modeCatalog[name] ? name : '';
+}
+
+// 채팅 화면으로 구동할 드라이버 종류(main의 chat/index.js chatKind와 같은 규칙). 없으면 터미널 화면만 가능.
+function chatKind(agent) {
+  if (!agent.command) return '';
+  if (agent.history === 'claude' || agent.history === 'codex') return agent.history;
+  return commandName(agent) === 'agy' ? 'agy' : '';
 }
 
 // 칸 머리글의 모드 선택: 그 에이전트의 CLI가 가진 모드만 보여 주고, 모드가 없는 CLI면 숨긴다.
@@ -600,7 +610,9 @@ async function startPane(pane, options = {}) {
   const entry = entryOf(pane.id);
   if (!entry) return;
   let resumeId = options.resumeId;
-  if (pane.chat && options.resumeLatest) {
+  // 대화 기록을 읽을 수 없는 CLI(Antigravity)는 CLI에게 가장 최근 대화를 이어 달라고 맡긴다.
+  const continueLatest = Boolean(pane.chat && options.resumeLatest && !agentOf(entry.agentId).history);
+  if (pane.chat && options.resumeLatest && !continueLatest) {
     // 채팅 화면에서는 기록 목록에서 이 폴더의 가장 최근 대화를 찾아 연다.
     const kind = agentOf(entry.agentId).history;
     const latest = (state.history || []).find((item) => item.kind === kind && samePath(item.cwd, entry.cwd));
@@ -619,7 +631,7 @@ async function startPane(pane, options = {}) {
   renderAgents();
   try {
     if (pane.chat) {
-      pane.chat.load(await deck.openChat({ paneId: pane.id, resumeId: resumeId || null }));
+      pane.chat.load(await deck.openChat({ paneId: pane.id, resumeId: resumeId || null, resumeLatest: continueLatest }));
       refreshSubs(pane);
     } else {
       pane.term.reset();
@@ -1327,10 +1339,10 @@ function openComposerMenu(anchor) {
   ];
   if (entry && pane) {
     const agent = agentOf(entry.agentId);
-    const chatCapable = Boolean(agent.command) && CHAT_KINDS.includes(agent.history);
+    const chatCapable = Boolean(chatKind(agent));
     items.push(null);
     items.push({ label: `${paneLabel(entry.id)} — 새 대화 시작`, onClick: () => startPane(pane) });
-    if (pane.chat ? agent.history : agent.resumeCommand) {
+    if (pane.chat ? agent.history || chatKind(agent) === 'agy' : agent.resumeCommand) {
       items.push({ label: '이 폴더의 최근 대화 이어 열기', onClick: () => startPane(pane, { resumeLatest: true }) });
     }
     if (chatCapable) {
@@ -1519,11 +1531,11 @@ function renderAgents() {
 
     // 아직 기록에 잡히지 않은 열린 칸(막 시작한 새 대화 등)
     for (const entry of state.config.panes) {
-      if (entry.agentId !== agent.id || entry.conversationId) continue;
+      if (entry.agentId !== agent.id || (entry.conversationId && agent.history)) continue;
       group.append(
         historyRow({
           color: agent.color,
-          title: '새 대화',
+          title: entry.conversationId ? '진행 중인 대화' : '새 대화',
           meta: `${baseName(entry.cwd)} · 열려 있음`,
           open: true,
           tooltip: `${entry.cwd}\n클릭하면 이 칸으로 이동합니다`,

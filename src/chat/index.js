@@ -16,9 +16,18 @@
 const net = require('node:net');
 const { createClaudeChat } = require('./claude');
 const { createCodexChat } = require('./codex');
+const { createAgyChat } = require('./agy');
 const modes = require('../modes');
 
-const KINDS = ['claude', 'codex'];
+// 그 에이전트를 채팅 화면으로 구동할 드라이버 종류. 없으면 빈 문자열(터미널 화면만 가능).
+// Claude와 Codex는 에이전트의 "대화 기록" 설정으로, Antigravity는 실행 명령(agy)으로 가린다.
+// 대화 기록을 읽을 수 없는 CLI도 채팅 화면은 쓸 수 있으므로 둘을 묶지 않는다.
+function chatKind(agent) {
+  if (!agent || !agent.command) return '';
+  if (agent.history === 'claude' || agent.history === 'codex') return agent.history;
+  if (modes.familyOf(agent.command) === 'agy') return 'agy';
+  return '';
+}
 
 function createChatManager({ emit, shell, tempDir, nodePath }) {
   const chats = new Map(); // paneId -> 드라이버
@@ -85,7 +94,8 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
   }
 
   // pane: 설정의 칸 정보, agent: 그 칸의 에이전트. 드라이버가 없으면 만든다.
-  function ensure(pane, agent) {
+  // options.continueLatest: 대화 ID 없이 그 폴더의 가장 최근 대화를 이어 연다(지원하는 드라이버만).
+  function ensure(pane, agent, options = {}) {
     let chat = chats.get(pane.id);
     if (chat) return chat;
     const common = {
@@ -95,7 +105,8 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
       conversationId: pane.conversationId,
       emit: (event) => emit(pane.id, event),
     };
-    if (agent.history === 'claude') {
+    const kind = chatKind(agent);
+    if (kind === 'claude') {
       chat = createClaudeChat({
         ...common,
         paneId: pane.id,
@@ -104,9 +115,15 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
         nodePath,
         getModeArgs: () => modes.launchArgs(agent.command, pane.mode),
       });
-    } else if (agent.history === 'codex') {
+    } else if (kind === 'codex') {
       // Codex 채팅은 허용 범위를 -c sandbox_mode로 넘긴다. 명령이 codex가 아니어도 그 목록에서 고른다.
       chat = createCodexChat({ ...common, getMode: () => modes.normalize('codex', pane.mode), tempDir, paneId: pane.id });
+    } else if (kind === 'agy') {
+      chat = createAgyChat({
+        ...common,
+        continueLatest: Boolean(options.continueLatest),
+        getModeArgs: () => modes.launchArgs(agent.command, pane.mode),
+      });
     } else {
       throw new Error('이 에이전트는 채팅 화면을 지원하지 않습니다.');
     }
@@ -115,7 +132,6 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
   }
 
   return {
-    supports: (agent) => Boolean(agent && agent.command && KINDS.includes(agent.history)),
     ensure,
     close,
     // 칸의 모드가 바뀌었을 때: 오래 떠 있는 드라이버는 새 설정으로 다시 뜨게 한다.
@@ -142,4 +158,4 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
   };
 }
 
-module.exports = { createChatManager, CHAT_KINDS: KINDS };
+module.exports = { createChatManager, chatKind };
