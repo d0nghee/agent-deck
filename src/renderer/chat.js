@@ -859,6 +859,19 @@ function createChatView(handlers) {
       }
     },
     lastAssistantText: () => lastAssistant,
+    // 마지막으로 보낸 내 메시지(대기 중인 것은 뺀다)
+    lastUserText() {
+      const bubbles = list.querySelectorAll('.msg-user .bubble');
+      return bubbles.length ? bubbles[bubbles.length - 1].textContent : '';
+    },
+    // 다른 곳으로 옮겨 붙이면 스크롤이 맨 위로 돌아가므로, 옮기기 전 위치를 기억했다가 되돌린다.
+    keepScroll() {
+      const atEnd = nearBottom();
+      const top = root.scrollTop;
+      return () => {
+        root.scrollTop = atEnd ? root.scrollHeight : top;
+      };
+    },
     // 이 화면 안에서 드래그해 선택한 글
     selectionText() {
       const selection = window.getSelection();

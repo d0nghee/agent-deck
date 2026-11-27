@@ -260,8 +260,8 @@ function createPane(paneId) {
   attachUsageHover(usageChip, entry.agentId, paneId);
   const handoff = el('button', 'btn ghost small', '넘기기');
   handoff.title = isChat
-    ? '마지막 답변(또는 드래그해 선택한 부분)을 다른 칸에 검토 요청으로 넘깁니다'
-    : '터미널에서 드래그해 선택한 내용을 다른 칸에 검토 요청으로 넘깁니다 (선택이 안 되면 Shift+드래그)';
+    ? '마지막 질문과 답변(또는 드래그해 선택한 부분)을 다른 칸에 넘깁니다'
+    : '터미널에서 드래그해 선택한 내용을 다른 칸에 넘깁니다 (선택이 안 되면 Shift+드래그)';
   const resume = el('button', 'btn ghost small', '이어 열기');
   resume.title = '이 폴더의 가장 최근 대화를 이어서 엽니다';
   const restart = el('button', 'btn ghost small', '새로 시작');
@@ -435,9 +435,8 @@ function createPane(paneId) {
   modelSelect.addEventListener('change', () => changeModel(pane, modelSelect.value));
 
   handoff.addEventListener('click', () => {
-    const picked = isChat
-      ? pane.chat.selectionText().trim() || pane.chat.lastAssistantText().trim()
-      : pane.term.getSelection().trim();
+    const selected = isChat ? pane.chat.selectionText().trim() : pane.term.getSelection().trim();
+    const picked = selected || (isChat ? pane.chat.lastAssistantText().trim() : '');
     if (!picked) {
       toast(
         isChat
@@ -453,11 +452,14 @@ function createPane(paneId) {
     }
     state.targets = new Set(others);
     renderTargets();
-    fillPrompt(
-      `다음은 ${agentOf(entryOf(paneId).agentId).name}가 낸 결과야. 검토해서 문제점과 개선할 점을 알려줘.\n\n` +
-        `-----\n${picked}\n-----`,
-    );
-    toast('입력창에 채웠습니다. 보낼 대상을 확인한 뒤 보내기를 누르세요.');
+    // 무엇을 해 달라고 정해 두지 않는다. 앞선 대화의 맥락만 넘기고, 요청은 사용자가 이어서 적는다.
+    const name = agentOf(entryOf(paneId).agentId).name;
+    const asked = !selected && isChat ? pane.chat.lastUserText().trim() : '';
+    const context = asked
+      ? `[${name}와 나눈 대화]\n\n나: ${asked}\n\n${name}: ${picked}`
+      : `[${name}와 나눈 대화에서]\n\n${picked}`;
+    fillPrompt(`${context}\n\n-----\n\n`);
+    toast('입력창에 채웠습니다. 이어서 요청을 적어 보내세요.');
   });
 
   subButton.addEventListener('click', (e) => {
@@ -548,6 +550,7 @@ function syncPanes() {
   }
 
   const row = $('#panes');
+  const restores = [...state.panes.values()].filter((pane) => pane.chat).map((pane) => pane.chat.keepScroll());
   row.replaceChildren();
   let previous = null;
   for (const entry of entries) {
@@ -574,6 +577,8 @@ function syncPanes() {
     }
     previous = pane;
   }
+
+  for (const restore of restores) restore();
 
   const has = entries.length > 0;
   $('#empty-state').classList.toggle('hidden', has);

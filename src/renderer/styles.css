@@ -2299,16 +2299,33 @@ body {
   border-style: dashed;
 }
 
+/* 끝난 것은 빈 회색 점에 흐린 글씨, 진행 중인 것만 초록 점이 깜박인다. */
 .sub-chip-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--add);
+  border: 1px solid var(--muted);
+  opacity: 0.6;
   flex: none;
 }
 
-.sub-chip.running .sub-chip-dot {
-  background: var(--warn);
+.sub-chip:not(.running):not(.more) .sub-chip-text,
+.h-sub-row:not(.running) .h-sub-text {
+  opacity: 0.6;
+}
+
+.sub-chip.running .sub-chip-dot,
+.h-sub-row.running .sub-chip-dot {
+  border: 0;
+  opacity: 1;
+  background: var(--add);
+  animation: sub-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes sub-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .sub-chip-text {
@@ -2377,10 +2394,6 @@ body {
 
 .h-sub-row:last-of-type {
   margin-bottom: 4px;
-}
-
-.h-sub-row.running .sub-chip-dot {
-  background: var(--warn);
 }
 
 .h-sub-text {
