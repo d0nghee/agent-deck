@@ -1056,6 +1056,25 @@ body {
 }
 
 /* 빈 화면 */
+.chat {
+  overflow-anchor: none; /* 앞부분을 끼워 넣을 때 위치를 직접 맞춘다 */
+}
+
+.chat-earlier {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 0;
+}
+
+.chat-earlier i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.6;
+}
+
 .chat-empty {
   display: flex;
   flex-direction: column;

@@ -94,9 +94,20 @@ function findFile(id) {
 // sidechain이 참이면 하위 에이전트 기록(isSidechain)을 읽는다.
 function parseTranscript(file, sidechain) {
   const { readTailText } = require('./util');
+  return parseText(readTailText(file, 4 * 1024 * 1024), sidechain, '');
+}
+
+// lookahead: 이 구간 바로 뒤의 내용. 여기서는 구간 안 도구의 결과만 찾아 채운다.
+function parseText(text, sidechain, lookahead) {
   const items = [];
   const tools = new Map();
-  for (const line of readTailText(file, 4 * 1024 * 1024).split('\n')) {
+  const fillResult = (block) => {
+    const tool = tools.get(block.tool_use_id);
+    if (!tool) return;
+    tool.output = textOf(block.content) || (typeof block.content === 'string' ? block.content : '');
+    tool.isError = Boolean(block.is_error);
+  };
+  for (const line of text.split('\n')) {
     const record = parseJson(line);
     if (!record || Boolean(record.isSidechain) !== sidechain || record.isMeta || !record.message) continue;
     const content = record.message.content;
@@ -109,11 +120,7 @@ function parseTranscript(file, sidechain) {
         if (block.type === 'text' && block.text && !block.text.startsWith('<')) {
           items.push({ type: 'user', text: block.text });
         } else if (block.type === 'tool_result') {
-          const tool = tools.get(block.tool_use_id);
-          if (tool) {
-            tool.output = textOf(block.content) || (typeof block.content === 'string' ? block.content : '');
-            tool.isError = Boolean(block.is_error);
-          }
+          fillResult(block);
         }
       }
     } else if (record.type === 'assistant') {
@@ -127,12 +134,30 @@ function parseTranscript(file, sidechain) {
       }
     }
   }
+  if (tools.size && lookahead) {
+    for (const line of lookahead.split('\n')) {
+      const record = parseJson(line);
+      if (!record || record.type !== 'user' || Boolean(record.isSidechain) !== sidechain || !record.message) continue;
+      const content = record.message.content;
+      for (const block of Array.isArray(content) ? content : []) {
+        if (block.type === 'tool_result') fillResult(block);
+      }
+    }
+  }
   return items;
 }
 
 function transcript(id) {
   const file = findFile(id);
   return file ? parseTranscript(file, false) : [];
+}
+
+// 대화 내용을 뒤에서부터 한 쪽씩: { items, before, more }
+function transcriptPage(id, before) {
+  const file = findFile(id);
+  if (!file) return { items: [], before: 0, more: false };
+  const { readPage } = require('./util');
+  return readPage(file, before, (text, lookahead) => parseText(text, false, lookahead));
 }
 
 // 하위 에이전트 기록은 <프로젝트>/<대화 ID>/subagents/agent-<ID>.jsonl 에, 설명은 옆의 .meta.json 에 있다.
@@ -203,6 +228,7 @@ module.exports = {
   remove,
   listAll,
   transcript,
+  transcriptPage,
   subagents,
   subTranscript,
   resume: (command, id) => `${command} --resume ${id}`,

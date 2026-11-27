@@ -118,9 +118,27 @@ function transcript(id) {
   const file = findFile(id);
   if (!file) return [];
   const { readTailText } = require('./util');
+  return parseText(readTailText(file, 4 * 1024 * 1024), '');
+}
+
+// 대화 내용을 뒤에서부터 한 쪽씩: { items, before, more }
+function transcriptPage(id, before) {
+  const file = findFile(id);
+  if (!file) return { items: [], before: 0, more: false };
+  const { readPage } = require('./util');
+  return readPage(file, before, parseText);
+}
+
+// lookahead: 이 구간 바로 뒤의 내용. 여기서는 구간 안 도구의 결과만 찾아 채운다.
+function parseText(text, lookahead) {
   const items = [];
   const tools = new Map();
-  for (const line of readTailText(file, 4 * 1024 * 1024).split('\n')) {
+  const fillResult = (payload) => {
+    const tool = tools.get(payload.call_id);
+    if (tool) tool.output = typeof payload.output === 'string' ? payload.output : textOf(payload.output);
+  };
+  const isOutput = (payload) => payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output';
+  for (const line of text.split('\n')) {
     const record = parseJson(line);
     if (!record) continue;
     const payload = record.payload || {};
@@ -146,10 +164,15 @@ function transcript(id) {
         };
         tools.set(payload.call_id, tool);
         items.push(tool);
-      } else if (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output') {
-        const tool = tools.get(payload.call_id);
-        if (tool) tool.output = typeof payload.output === 'string' ? payload.output : textOf(payload.output);
+      } else if (isOutput(payload)) {
+        fillResult(payload);
       }
+    }
+  }
+  if (tools.size && lookahead) {
+    for (const line of lookahead.split('\n')) {
+      const record = parseJson(line);
+      if (record && record.type === 'response_item' && record.payload && isOutput(record.payload)) fillResult(record.payload);
     }
   }
   return items;
@@ -239,5 +262,6 @@ module.exports = {
   subTranscript,
   listAll,
   transcript,
+  transcriptPage,
   resume: (command, id) => `${command} resume ${id}`,
 };

@@ -95,6 +95,18 @@ function isResumeId(value) {
   return typeof value === 'string' && /^[0-9a-zA-Z_-]{8,80}$/.test(value);
 }
 
+// 대화 내용 한 쪽: { items, before, more }. 읽지 못하면 빈 쪽.
+function transcriptPage(provider, id, before) {
+  const empty = { items: [], before: 0, more: false };
+  if (!provider || !isResumeId(id)) return empty;
+  try {
+    if (provider.transcriptPage) return provider.transcriptPage(id, before);
+    return { ...empty, items: provider.transcript(id) };
+  } catch {
+    return empty;
+  }
+}
+
 function isDirectory(dir) {
   try {
     return typeof dir === 'string' && dir !== '' && fs.statSync(dir).isDirectory();
@@ -654,12 +666,7 @@ function registerIpc() {
     saveConfig();
     if (!resumeId && resumeLatest) chatManager.ensure(pane, agent, { continueLatest: true });
     const provider = history.kinds[agent.history];
-    if (!resumeId || !provider) return [];
-    try {
-      return provider.transcript(resumeId);
-    } catch {
-      return [];
-    }
+    return transcriptPage(provider, resumeId, undefined);
   });
 
   ipcMain.handle('chat:send', (_e, { paneId, text, images }) => {
@@ -808,6 +815,10 @@ function registerIpc() {
   ipcMain.handle('history:subagents', (_e, { kind, id }) => (isResumeId(id) ? history.subagents(kind, id) : []));
   ipcMain.handle('history:subTranscript', (_e, { kind, id, ref }) =>
     isResumeId(id) && typeof ref === 'string' ? history.subTranscript(kind, id, ref) : [],
+  );
+  // 대화 내용의 앞쪽 한 쪽(위로 스크롤할 때 이어서 불러온다).
+  ipcMain.handle('history:page', (_e, { kind, id, before }) =>
+    transcriptPage(history.kinds[kind], id, Number.isInteger(before) ? before : undefined),
   );
   ipcMain.handle('history:transcript', (_e, { kind, id }) => {
     try {

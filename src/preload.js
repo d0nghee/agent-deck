@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('deck', {
   subagents: (args) => ipcRenderer.invoke('history:subagents', args),
   subTranscript: (args) => ipcRenderer.invoke('history:subTranscript', args),
   transcript: (args) => ipcRenderer.invoke('history:transcript', args),
+  transcriptPage: (args) => ipcRenderer.invoke('history:page', args),
   historyKinds: () => ipcRenderer.invoke('history:kinds'),
   historyAll: () => ipcRenderer.invoke('history:all'),
 

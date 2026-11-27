@@ -173,6 +173,11 @@ function createChatView(handlers) {
   let turn = null; // 에이전트가 답하고 있는 묶음(.turn-body). 내 메시지가 오면 끊는다.
   let lastAssistant = '';
   let renderQueued = false;
+  // 예전 내용을 위에 끼워 넣을 때는 임시 상자에 먼저 그린다(sink). 평소에는 목록 자체다.
+  let sink = list;
+  let earlier = { before: 0, more: false }; // 아직 불러오지 않은 앞부분
+  let loadingEarlier = false;
+  let loadSeq = 0; // 대화가 바뀌면 진행 중이던 불러오기를 버린다
   let workingSince = 0;
   let workingTimer = 0;
   const PHASES = {
@@ -197,8 +202,66 @@ function createChatView(handlers) {
   }
 
   function scrollToEnd() {
+    if (sink !== list) return; // 앞부분을 끼워 넣는 중에는 화면을 움직이지 않는다
     root.scrollTop = root.scrollHeight;
   }
+
+  function renderItems(items) {
+    for (const item of items) {
+      if (item.type === 'user') addUser(item.text);
+      else if (item.type === 'assistant') addAssistant(item.text);
+      else if (item.type === 'tool') upsertTool({ ...item, status: item.isError ? 'error' : 'done' });
+      streaming = null;
+    }
+  }
+
+  function maybeLoadEarlier() {
+    if (earlier.more && !loadingEarlier && root.scrollTop < 400) loadEarlier();
+  }
+
+  // 앞부분 한 쪽을 불러와 목록 위에 끼워 넣는다. 보고 있던 위치는 그대로 둔다.
+  async function loadEarlier() {
+    if (!handlers.onLoadEarlier) return;
+    const seq = loadSeq;
+    loadingEarlier = true;
+    const mark = chatEl('div', 'chat-earlier');
+    mark.append(chatEl('i'), chatEl('i'), chatEl('i'));
+    list.prepend(mark);
+    let page = null;
+    try {
+      page = await handlers.onLoadEarlier(earlier.before);
+    } catch {
+      page = null;
+    }
+    mark.remove();
+    if (seq !== loadSeq) return; // 그 사이 다른 대화를 열었다
+    loadingEarlier = false;
+    if (!page || !Array.isArray(page.items)) {
+      earlier = { before: 0, more: false };
+      return;
+    }
+    const saved = { turn, streaming, lastAssistant };
+    const box = chatEl('div');
+    sink = box;
+    turn = null;
+    streaming = null;
+    try {
+      renderItems(page.items);
+    } finally {
+      sink = list;
+      turn = saved.turn;
+      streaming = saved.streaming;
+      lastAssistant = saved.lastAssistant;
+    }
+    const height = root.scrollHeight;
+    const top = root.scrollTop;
+    list.prepend(...box.childNodes);
+    root.scrollTop = top + (root.scrollHeight - height);
+    earlier = { before: page.before, more: Boolean(page.more) && page.before < earlier.before };
+    setTimeout(maybeLoadEarlier, 0);
+  }
+
+  root.addEventListener('scroll', maybeLoadEarlier, { passive: true });
 
   function clearEmpty() {
     const empty = list.querySelector('.chat-empty');
@@ -227,7 +290,7 @@ function createChatView(handlers) {
     const body = chatEl('div', 'turn-body');
     column.append(chatEl('div', 'turn-name', agentName), body);
     row.append(avatar, column);
-    list.append(row);
+    sink.append(row);
     turn = body;
     return turn;
   }
@@ -257,7 +320,7 @@ function createChatView(handlers) {
     }
     column.append(chatEl('div', 'bubble', text));
     row.append(column);
-    list.append(row);
+    sink.append(row);
     scrollToEnd();
   }
 
@@ -441,7 +504,7 @@ function createChatView(handlers) {
   function addNotice(text, isError) {
     clearEmpty();
     const stick = nearBottom();
-    list.append(chatEl('div', `notice ${isError ? 'error' : ''}`, text));
+    sink.append(chatEl('div', `notice ${isError ? 'error' : ''}`, text));
     turn = null;
     if (stick) scrollToEnd();
   }
@@ -477,7 +540,12 @@ function createChatView(handlers) {
       for (const node of list.querySelectorAll('.avatar')) node.textContent = name.slice(0, 1).toUpperCase();
     },
     // 예전 대화 내용으로 화면을 채운다. items: [{ type: 'user' | 'assistant' | 'tool', ... }]
-    load(items, resumed = false) {
+    // page: 항목 배열, 또는 { items, before, more } — more가 참이면 위로 스크롤할 때 앞부분을 이어서 불러온다.
+    load(page, resumed = false) {
+      const items = Array.isArray(page) ? page : (page && page.items) || [];
+      loadSeq += 1;
+      loadingEarlier = false;
+      earlier = Array.isArray(page) || !page ? { before: 0, more: false } : { before: page.before, more: Boolean(page.more) };
       list.replaceChildren();
       tools.clear();
       permissions.clear();
@@ -485,14 +553,10 @@ function createChatView(handlers) {
       turn = null;
       lastAssistant = '';
       setWorking(false);
-      for (const item of items) {
-        if (item.type === 'user') addUser(item.text);
-        else if (item.type === 'assistant') addAssistant(item.text);
-        else if (item.type === 'tool') upsertTool({ ...item, status: item.isError ? 'error' : 'done' });
-        streaming = null;
-      }
+      renderItems(items);
       showEmpty(resumed);
       scrollToEnd();
+      setTimeout(maybeLoadEarlier, 0); // 화면이 다 차지 않았으면 바로 더 불러온다
     },
     handle(event) {
       if (event.type === 'phase') setPhase(event.phase);

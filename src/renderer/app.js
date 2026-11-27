@@ -317,6 +317,13 @@ function createPane(paneId) {
     pane.chat = createChatView({
       onPermission: (requestId, allow) => deck.answerPermission({ requestId, allow }),
       onInterrupt: () => deck.interruptChat(paneId),
+      // 위로 스크롤하면 대화의 앞부분을 이어서 불러온다.
+      onLoadEarlier: (before) => {
+        const entry = entryOf(paneId);
+        const agent = entry ? agentOf(entry.agentId) : null;
+        if (!entry || !entry.conversationId || !agent || !agent.history) return null;
+        return deck.transcriptPage({ kind: agent.history, id: entry.conversationId, before });
+      },
       onOpenSubagent: (toolUseId, input) => openSubagentByTool(pane, toolUseId, input),
     });
     root.append(head, subStrip, pane.chat.root);
