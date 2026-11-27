@@ -682,6 +682,30 @@ body {
   font-size: 11px;
 }
 
+/* 가리키는 파일이 없는 링크는 누를 수 없으므로 보통 글처럼 보인다. */
+.chat a[data-path]:not(.file-link) {
+  color: inherit;
+  text-decoration: none;
+  cursor: text;
+}
+
+.link-tip {
+  position: fixed;
+  z-index: 60;
+  max-width: min(720px, 80vw);
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
 .file-link {
   cursor: pointer;
   text-decoration: underline;

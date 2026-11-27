@@ -43,7 +43,7 @@ function resolve(cwd, raw) {
   return { full, line };
 }
 
-// 경로마다 그 파일(또는 폴더)이 있는지. 화면은 있는 것만 링크로 만든다.
+// 경로마다 그 파일(또는 폴더)이 있으면 실제 경로, 없으면 false. 화면은 있는 것만 링크로 만든다.
 function check(cwd, list) {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 200).map((raw) => {
@@ -51,7 +51,8 @@ function check(cwd, list) {
     if (!target) return false;
     try {
       fs.statSync(target.full);
-      return true;
+      // 있으면 실제 경로를 돌려준다(화면이 커서를 올렸을 때 보여 준다).
+      return target.line ? `${target.full}:${target.line}` : target.full;
     } catch {
       return false;
     }

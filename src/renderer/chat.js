@@ -244,6 +244,7 @@ function createChatView(handlers) {
       if (!found[index]) return;
       pair.node.classList.add('file-link');
       pair.node.dataset.path = pair.path;
+      pair.node.dataset.tip = typeof found[index] === 'string' ? found[index] : pair.path;
     });
   }
 
@@ -251,7 +252,8 @@ function createChatView(handlers) {
     const pairs = [];
     // 웹 주소는 어디로 가는지 커서를 올리면 보이게 한다.
     for (const link of node.querySelectorAll('a[href]')) {
-      if (!link.title) link.title = link.getAttribute('href');
+      link.dataset.tip = link.getAttribute('href');
+      link.removeAttribute('title');
     }
     for (const link of node.querySelectorAll('a[data-path]')) {
       let target = link.dataset.path || '';
@@ -314,6 +316,34 @@ function createChatView(handlers) {
       if (/^https?:\/\//i.test(href) && handlers.onOpenUrl) handlers.onOpenUrl(href);
     }
   }
+  // 링크에 커서를 올리면 어디로 가는지(파일의 실제 경로, 웹 주소) 작은 말풍선으로 보여 준다.
+  const tip = chatEl('div', 'link-tip hidden');
+  document.body.append(tip);
+  let tipTimer = 0;
+  function hideTip() {
+    clearTimeout(tipTimer);
+    tip.classList.add('hidden');
+  }
+  root.addEventListener('mouseover', (e) => {
+    const link = e.target.closest ? e.target.closest('[data-tip]') : null;
+    if (!link || !root.contains(link)) return;
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => {
+      if (!link.isConnected) return;
+      tip.textContent = link.dataset.tip;
+      tip.classList.remove('hidden');
+      const rect = link.getBoundingClientRect();
+      const above = rect.top - tip.offsetHeight - 6;
+      tip.style.top = `${above < 4 ? rect.bottom + 6 : above}px`;
+      tip.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - tip.offsetWidth - 4))}px`;
+    }, 200);
+  });
+  root.addEventListener('mouseout', (e) => {
+    if (e.target.closest && e.target.closest('[data-tip]')) hideTip();
+  });
+  root.addEventListener('scroll', hideTip, { passive: true });
+  root.addEventListener('mousedown', hideTip);
+
   root.addEventListener('click', (e) => onPathClick(e, false));
   root.addEventListener('contextmenu', (e) => {
     if (e.target.closest && e.target.closest('.file-link')) onPathClick(e, true);
