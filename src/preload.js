@@ -20,6 +20,11 @@ contextBridge.exposeInMainWorld('deck', {
   removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
   setPaneCwd: (args) => ipcRenderer.invoke('pane:setCwd', args),
   setPaneConversation: (args) => ipcRenderer.invoke('pane:setConversation', args),
+  // window.confirm/alert 대신 쓴다. Windows에서 그 창을 닫으면 입력란에 글자가 들어가지 않는 문제가 있다.
+  confirm: (message) => ipcRenderer.sendSync('dialog:confirm', String(message)),
+  alert: (message) => {
+    ipcRenderer.sendSync('dialog:alert', String(message));
+  },
   togglePin: (pin) => ipcRenderer.invoke('pins:toggle', pin),
   desktopPins: (agentId) => ipcRenderer.invoke('pins:desktop', agentId),
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),

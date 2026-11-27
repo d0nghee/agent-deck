@@ -436,7 +436,7 @@ function createPane(paneId) {
   resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
 
   viewToggle.addEventListener('click', async () => {
-    if (pane.busy && !window.confirm('응답이 진행 중입니다. 중단하고 화면을 바꿀까요?')) return;
+    if (pane.busy && !deck.confirm('응답이 진행 중입니다. 중단하고 화면을 바꿀까요?')) return;
     try {
       // 설정의 보기 방식이 바뀌면 화면 정리 단계에서 이 칸을 새로 만들고 같은 대화를 이어 연다.
       applyConfig(await deck.setPaneView({ paneId, view: isChat ? 'terminal' : 'chat' }));
@@ -446,7 +446,7 @@ function createPane(paneId) {
   });
 
   close.addEventListener('click', async () => {
-    if (!window.confirm(`"${paneLabel(paneId)}" 칸을 닫을까요?\n진행 중인 작업은 중단됩니다. 대화 기록은 남습니다.`)) return;
+    if (!deck.confirm(`"${paneLabel(paneId)}" 칸을 닫을까요?\n진행 중인 작업은 중단됩니다. 대화 기록은 남습니다.`)) return;
     applyConfig(await deck.removePane(paneId));
   });
 
@@ -602,7 +602,7 @@ async function changeMode(pane, mode) {
   renderModeSelect(pane, agentOf(entry.agentId), entry);
   if (pane.chat || entry.mode === previous) return;
   const agent = agentOf(entry.agentId);
-  if (!window.confirm(`"${paneLabel(pane.id)}" 칸의 CLI를 다시 시작해 모드를 적용할까요?`)) return;
+  if (!deck.confirm(`"${paneLabel(pane.id)}" 칸의 CLI를 다시 시작해 모드를 적용할까요?`)) return;
   if (entry.conversationId) startPane(pane, { resumeId: entry.conversationId });
   else if (agent.resumeCommand) startPane(pane, { resumeLatest: true });
   else startPane(pane);
@@ -709,7 +709,7 @@ async function changeFolder(pane) {
   const picked = await deck.pickFolder(entry.cwd);
   if (!picked || samePath(picked, entry.cwd)) return;
   const message = `"${paneLabel(pane.id)}" 칸의 폴더를 바꿀까요?\n${picked}\n\n실행 중인 CLI를 끝내고 새 폴더에서 새 대화를 시작합니다.`;
-  if (!window.confirm(message)) return;
+  if (!deck.confirm(message)) return;
   pane.started = false; // 화면 정리 단계에서 새 폴더로 다시 실행된다
   applyConfig(await deck.setPaneCwd({ paneId: pane.id, cwd: picked }));
 }
@@ -739,7 +739,7 @@ function toggleFocusedView() {
 }
 
 function showShortcuts() {
-  window.alert(
+  deck.alert(
     [
       '단축키',
       '',
@@ -829,7 +829,7 @@ function menuItems(name, anchor) {
       label: '버전 정보',
       onClick: async () => {
         const info = await deck.appInfo();
-        window.alert(`Agent Deck ${info.version}\nElectron ${info.electron}\n\n설정 폴더\n${info.settingsFolder}`);
+        deck.alert(`Agent Deck ${info.version}\nElectron ${info.electron}\n\n설정 폴더\n${info.settingsFolder}`);
       },
     },
   ];
@@ -1817,14 +1817,14 @@ async function openConversation(item, agent, forceNewPane) {
     const message =
       `"${item.title}"\n\n이 대화는 방금 전까지 기록이 바뀌었습니다. 다른 프로그램에서 진행 중인 대화라면 ` +
       '여기서 이어 가지 마세요. 두 곳에서 동시에 쓰면 기록이 섞입니다.\n\n그래도 열까요?';
-    if (!window.confirm(message)) return;
+    if (!deck.confirm(message)) return;
   }
 
   let cwd = item.cwd;
   if (!cwd || !(await deck.folderExists(cwd))) {
     const where = cwd ? `폴더를 찾을 수 없습니다:\n${cwd}` : '이 대화의 폴더를 알 수 없습니다.';
     const message = `${where}\n\n폴더가 옮겨졌다면 새 위치를 골라 주세요. CLI에 따라 옮겨진 폴더에서는 이어 열기가 안 될 수 있습니다.`;
-    if (!window.confirm(message)) return;
+    if (!deck.confirm(message)) return;
     cwd = await deck.pickFolder(state.config.recentFolders[0]);
     if (!cwd) return;
   }
@@ -1837,7 +1837,7 @@ async function openConversation(item, agent, forceNewPane) {
   }
 
   const pane = state.panes.get(targetEntry.id);
-  if (pane.busy && !window.confirm(`"${paneLabel(pane.id)}" 칸이 작업 중입니다. 중단하고 고른 대화로 전환할까요?`)) {
+  if (pane.busy && !deck.confirm(`"${paneLabel(pane.id)}" 칸이 작업 중입니다. 중단하고 고른 대화로 전환할까요?`)) {
     return;
   }
   if (!samePath(targetEntry.cwd, cwd)) {
@@ -2075,7 +2075,7 @@ async function saveAgents() {
   );
   if (inUse.length) {
     const names = inUse.map((agent) => agent.name).join(', ');
-    if (!window.confirm(`${names}를 삭제하면 이 에이전트를 쓰는 칸이 모두 닫히고 CLI가 종료됩니다. 계속할까요?`)) return;
+    if (!deck.confirm(`${names}를 삭제하면 이 에이전트를 쓰는 칸이 모두 닫히고 CLI가 종료됩니다. 계속할까요?`)) return;
   }
   applyConfig(await deck.saveAgents(list));
   closeAgentsModal();

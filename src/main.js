@@ -530,6 +530,31 @@ function registerIpc() {
     saveConfig();
   });
 
+  // 확인·알림 창. 렌더러의 window.confirm/alert는 Windows에서 닫은 뒤 입력란이 먹통이 되는 문제가 있어 여기서 띄운다.
+  const messageBox = (event, message, buttons) => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const [title, ...rest] = String(message).slice(0, 2000).split('\n');
+    const choice = dialog.showMessageBoxSync(owner, {
+      type: buttons.length > 1 ? 'question' : 'info',
+      buttons,
+      defaultId: 0,
+      cancelId: buttons.length - 1,
+      noLink: true,
+      title: 'Agent Deck',
+      message: title,
+      detail: rest.join('\n').trim() || undefined,
+    });
+    if (owner && !owner.isDestroyed()) owner.webContents.focus();
+    return choice;
+  };
+  ipcMain.on('dialog:confirm', (event, message) => {
+    event.returnValue = messageBox(event, message, ['확인', '취소']) === 0;
+  });
+  ipcMain.on('dialog:alert', (event, message) => {
+    messageBox(event, message, ['확인']);
+    event.returnValue = true;
+  });
+
   // 데스크톱 앱(Codex, Claude)에서 고정해 둔 대화. 읽기만 한다.
   ipcMain.handle('pins:desktop', (_e, agentId) => {
     const agent = config.agents.find((item) => item.id === agentId);
