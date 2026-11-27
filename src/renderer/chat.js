@@ -37,6 +37,22 @@ function chatEl(tag, className, text) {
   return node;
 }
 
+// 파일을 가리키는 링크([이름](C:/폴더/파일.md) 등)는 주소를 data-path에 옮겨 둔다.
+// href에 그대로 두면 "C:" 같은 드라이브 문자가 주소 형식으로 취급되어 정리 단계에서 지워진다.
+function escapeAttribute(text) {
+  return String(text).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+marked.use({
+  renderer: {
+    link(token) {
+      const href = String(token.href || '');
+      if (!href || /^(https?:|mailto:|#)/i.test(href)) return false; // 웹 주소는 기본 처리
+      return `<a data-path="${escapeAttribute(href)}">${this.parser.parseInline(token.tokens)}</a>`;
+    },
+  },
+});
+
 function renderMarkdown(text) {
   const html = marked.parse(String(text ?? ''), { breaks: true, gfm: true });
   return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe'] });
@@ -213,6 +229,7 @@ function createChatView(handlers) {
   // ---- 파일 경로 링크 ----
   // 글 속의 경로(링크, `코드`)와 도구 카드의 파일 경로 가운데, 실제로 있는 것만 누를 수 있게 만든다.
   const PATH_LIKE = /^[^\s<>"|?*]{1,300}$/;
+  const LINK_PATH = /^[^<>"|?*\r\n]{1,400}$/;
   const HAS_EXTENSION = /\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?|#L\d+)?$/;
 
   async function markExisting(pairs) {
@@ -232,16 +249,17 @@ function createChatView(handlers) {
 
   function linkPaths(node) {
     const pairs = [];
-    for (const link of node.querySelectorAll('a[href]')) {
-      const href = link.getAttribute('href') || '';
-      if (/^(https?:|mailto:|#)/i.test(href)) continue;
-      let target = href;
-      try {
-        target = decodeURIComponent(href);
-      } catch {
-        // 그대로 쓴다
+    for (const link of node.querySelectorAll('a[data-path]')) {
+      let target = link.dataset.path || '';
+      if (/%[0-9A-Fa-f]{2}/.test(target)) {
+        try {
+          target = decodeURIComponent(target);
+        } catch {
+          // 그대로 쓴다
+        }
       }
-      if (PATH_LIKE.test(target)) pairs.push({ node: link, path: target });
+      // 링크로 적힌 경로는 빈칸이 들어 있어도 받는다.
+      if (LINK_PATH.test(target)) pairs.push({ node: link, path: target });
     }
     for (const code of node.querySelectorAll('code')) {
       if (code.closest('pre') || code.closest('a')) continue;
