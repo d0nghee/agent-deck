@@ -975,7 +975,7 @@ body {
 }
 
 /* ---------- 채팅 화면 ---------- */
-.pane-sandbox {
+.pane-mode {
   background: transparent;
   color: var(--muted);
   border: 1px solid var(--line);
@@ -986,7 +986,7 @@ body {
   flex: none;
 }
 
-.pane-sandbox option {
+.pane-mode option {
   background: var(--panel-2);
   color: var(--text);
 }
@@ -2229,4 +2229,21 @@ body {
 
 .usage-section .usage-row:last-child {
   margin-bottom: 0;
+}
+
+/* 칸이 좁을 때: 폴더 이름이 한 글자로 줄지 않게 하고, 넘치는 요소는 아랫줄로 내린다. */
+.pane-title {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.pane-folder {
+  min-width: 56px;
+}
+
+.pane-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 4px;
+  max-width: 100%;
 }

@@ -10,7 +10,8 @@ const { updateAll } = require('./updater');
 const harness = require('./harness');
 const { probeClaudeLimits } = require('./chat/claude-usage');
 const { cliEnv } = require('./env');
-const { createChatManager, CHAT_KINDS, SANDBOXES } = require('./chat');
+const { createChatManager, CHAT_KINDS } = require('./chat');
+const modes = require('./modes');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -44,7 +45,7 @@ const ICON_PATH = path.join(__dirname, '..', 'assets', 'agent-deck.ico');
 //   agents: 쓸 수 있는 에이전트 목록. command가 비어 있으면 빈 셸만 띄운다.
 //   panes: 열려 있는 터미널 칸. 칸마다 에이전트와 작업 폴더를 따로 갖는다.
 //          conversationId가 있으면 앱을 다시 켤 때 그 대화를 이어 연다.
-//          view는 'chat'(말풍선 화면) 또는 'terminal'(CLI 화면 그대로). sandbox는 Codex 채팅의 허용 범위.
+//          view는 'chat'(말풍선 화면) 또는 'terminal'(CLI 화면 그대로). mode는 그 CLI의 모드(modes.js 참고).
 //   recentFolders: 최근에 쓴 폴더(새 대화의 기본 폴더 후보).
 let win = null;
 let config = null;
@@ -154,7 +155,8 @@ function cleanPanes(list, agents) {
       conversationId: isResumeId(item.conversationId) ? item.conversationId : null,
       // 보기 방식이 없는 예전 설정은 가능하면 채팅 화면으로 둔다.
       view: supportsChat(agent) && item.view !== 'terminal' ? 'chat' : 'terminal',
-      sandbox: SANDBOXES.includes(item.sandbox) ? item.sandbox : 'workspace-write',
+      // 예전 설정의 sandbox(Codex 허용 범위)는 mode로 옮긴다. 그 CLI에 없는 값은 기본값이 된다.
+      mode: modes.normalize(agent.command, item.mode !== undefined ? item.mode : item.sandbox),
     });
   }
   return result;
@@ -291,6 +293,8 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
     saveConfig();
   }
 
+  // 칸의 모드를 실행 인자로 붙인다(고정 목록에서 나온 값만 들어간다).
+  if (command) command = [command, ...modes.launchArgs(agent.command, pane.mode)].join(' ');
   const args = command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo'];
   const proc = pty.spawn(config.shell, args, {
     name: 'xterm-256color',
@@ -441,7 +445,7 @@ function registerIpc() {
       cwd,
       conversationId: null,
       view: supportsChat(agent) ? 'chat' : 'terminal',
-      sandbox: 'workspace-write',
+      mode: modes.normalize(agent.command, undefined),
     };
     config.panes.push(pane);
     rememberFolder(cwd);
@@ -508,12 +512,19 @@ function registerIpc() {
     return config;
   });
 
-  ipcMain.handle('pane:setSandbox', (_e, { paneId, sandbox }) => {
+  // 칸의 모드를 바꾼다. 채팅 칸은 다음 메시지부터 적용되고, 터미널 칸은 CLI를 다시 시작할 때 적용된다.
+  ipcMain.handle('pane:setMode', (_e, { paneId, mode }) => {
     const pane = findPane(paneId);
-    if (SANDBOXES.includes(sandbox)) pane.sandbox = sandbox;
-    saveConfig();
+    const agent = config.agents.find((a) => a.id === pane.agentId);
+    const next = modes.normalize(agent ? agent.command : '', mode);
+    if (pane.mode !== next) {
+      pane.mode = next;
+      saveConfig();
+      chatManager.modeChanged(paneId);
+    }
     return config;
   });
+  ipcMain.handle('modes:catalog', () => modes.catalog());
 
   // 채팅 칸을 연다: 대화를 바꾸거나(resumeId) 새 대화로 비우고, 예전 대화면 그 내용을 돌려준다.
   ipcMain.handle('chat:open', (_e, { paneId, resumeId }) => {

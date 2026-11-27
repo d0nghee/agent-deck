@@ -22,6 +22,7 @@ const state = {
   focusedId: null, // 마지막으로 선택한 칸. 위쪽 제목과 Git 패널이 이 칸의 폴더를 따른다.
   pendingResume: new Map(), // 새로 만든 칸이 처음 실행될 때 이어 열 대화 ID
   historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
+  modeCatalog: {}, // CLI 종류별 모드 목록 { claude: { modes: [{ id, label }], fallback }, ... }
   history: null, // 모든 폴더의 예전 대화 [{ kind, id, title, cwd, updatedAt }]. 아직 못 읽었으면 null
   expanded: new Set(), // 대화 목록을 모두 펼친 에이전트
   showAutomated: new Set(), // '다른 도구가 실행한 대화'를 펼친 에이전트
@@ -242,17 +243,8 @@ function createPane(paneId) {
   const head = el('div', 'pane-head');
   const name = el('span', 'pane-name');
   const folder = el('button', 'pane-folder');
-  const sandbox = el('select', 'pane-sandbox hidden');
-  sandbox.title = 'Codex가 할 수 있는 일의 범위. 채팅 화면에서는 작업마다 묻지 않고 이 범위 안에서 실행합니다.';
-  for (const [value, label] of [
-    ['read-only', '읽기 전용'],
-    ['workspace-write', '폴더 안 수정'],
-    ['danger-full-access', '전체 허용'],
-  ]) {
-    const option = el('option', '', label);
-    option.value = value;
-    sandbox.append(option);
-  }
+  const modeSelect = el('select', 'pane-mode hidden');
+  modeSelect.setAttribute('aria-label', '모드');
   const status = el('span', 'pane-state', '');
   const usageChip = el('button', 'pane-usage hidden');
   usageChip.setAttribute('aria-label', '사용량');
@@ -275,7 +267,7 @@ function createPane(paneId) {
   close.title = '이 칸 닫기';
   // 칸이 좁으면 버튼 묶음이 아랫줄로 내려가고, 이름과 폴더는 항상 보인다.
   const titleBox = el('div', 'pane-title');
-  titleBox.append(name, folder, sandbox, usageChip, status);
+  titleBox.append(name, folder, modeSelect, usageChip, status);
   const actions = el('div', 'pane-actions');
   actions.append(handoff, resume, restart, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
@@ -288,7 +280,7 @@ function createPane(paneId) {
     root,
     name,
     folder,
-    sandbox,
+    modeSelect,
     viewToggle,
     subButton,
     subStrip,
@@ -370,9 +362,7 @@ function createPane(paneId) {
 
   root.addEventListener('mousedown', () => setFocus(paneId));
   folder.addEventListener('click', () => changeFolder(pane));
-  sandbox.addEventListener('change', async () => {
-    state.config = await deck.setPaneSandbox({ paneId, sandbox: sandbox.value });
-  });
+  modeSelect.addEventListener('change', () => changeMode(pane, modeSelect.value));
 
   handoff.addEventListener('click', () => {
     const picked = isChat
@@ -503,8 +493,7 @@ function syncPanes() {
     const chatCapable = Boolean(agent.command) && CHAT_KINDS.includes(agent.history);
     pane.resumeButton.classList.toggle('hidden', pane.chat ? !agent.history : !agent.resumeCommand);
     pane.viewToggle.classList.toggle('hidden', !chatCapable);
-    pane.sandbox.classList.toggle('hidden', !(pane.chat && agent.history === 'codex'));
-    pane.sandbox.value = entry.sandbox || 'workspace-write';
+    renderModeSelect(pane, agent, entry);
     renderUsageChip(pane);
     if (!pane.opened) {
       if (pane.term) {
@@ -525,6 +514,56 @@ function syncPanes() {
 
   // 화면 갱신 주기에 맞추는 타이머는 창이 가려지거나 최소화되면 멈추므로 일반 타이머를 쓴다.
   setTimeout(settle, 30);
+}
+
+// 실행 명령의 첫 단어로 CLI 종류를 가린다(main의 modes.js와 같은 규칙).
+function modeFamily(agent) {
+  const first = String(agent.command || '')
+    .trim()
+    .split(/\s+/)[0];
+  const name = first
+    .split(/[\\/]/)
+    .pop()
+    .replace(/\.(exe|cmd|bat|ps1)$/i, '')
+    .toLowerCase();
+  // Codex 채팅은 명령 이름과 상관없이 허용 범위를 모드로 쓴다.
+  if (!state.modeCatalog[name] && agent.history === 'codex') return 'codex';
+  return state.modeCatalog[name] ? name : '';
+}
+
+// 칸 머리글의 모드 선택: 그 에이전트의 CLI가 가진 모드만 보여 주고, 모드가 없는 CLI면 숨긴다.
+function renderModeSelect(pane, agent, entry) {
+  const family = state.modeCatalog[modeFamily(agent)];
+  pane.modeSelect.classList.toggle('hidden', !family);
+  if (!family) return;
+  const wanted = family.modes.map((mode) => mode.id).join('|');
+  if (pane.modeSelect.dataset.modes !== wanted) {
+    pane.modeSelect.replaceChildren(
+      ...family.modes.map((mode) => {
+        const option = el('option', '', mode.label);
+        option.value = mode.id;
+        return option;
+      }),
+    );
+    pane.modeSelect.dataset.modes = wanted;
+  }
+  pane.modeSelect.value = family.modes.some((mode) => mode.id === entry.mode) ? entry.mode : family.fallback;
+}
+
+// 모드를 바꾼다. 채팅 칸은 다음 메시지부터 적용되고, 터미널 칸은 CLI를 다시 띄워야 적용된다.
+async function changeMode(pane, mode) {
+  const before = entryOf(pane.id);
+  const previous = before ? before.mode : '';
+  state.config = await deck.setPaneMode({ paneId: pane.id, mode });
+  const entry = entryOf(pane.id);
+  if (!entry) return;
+  renderModeSelect(pane, agentOf(entry.agentId), entry);
+  if (pane.chat || entry.mode === previous) return;
+  const agent = agentOf(entry.agentId);
+  if (!window.confirm(`"${paneLabel(pane.id)}" 칸의 CLI를 다시 시작해 모드를 적용할까요?`)) return;
+  if (entry.conversationId) startPane(pane, { resumeId: entry.conversationId });
+  else if (agent.resumeCommand) startPane(pane, { resumeLatest: true });
+  else startPane(pane);
 }
 
 function fitPane(pane) {
@@ -2051,6 +2090,7 @@ function closeDiff() {
 async function init() {
   state.config = await deck.getConfig();
   state.historyKinds = await deck.historyKinds();
+  state.modeCatalog = await deck.modeCatalog();
 
   setupMenubar();
   $('#manage-agents').addEventListener('click', openAgentsModal);

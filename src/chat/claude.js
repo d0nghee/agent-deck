@@ -10,7 +10,8 @@ const { resolveCommand, spawnCli, killTree, readJsonLines } = require('./resolve
 const { cliEnv } = require('../env');
 const { limitsFromEvent } = require('./claude-usage');
 
-function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, pipePath, tempDir, nodePath }) {
+// getModeArgs(): 지금 칸에 설정된 모드를 명령줄 인자로 바꾼 것(예: ['--permission-mode', 'plan'])
+function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, pipePath, tempDir, nodePath, getModeArgs }) {
   let child = null;
   let sessionId = conversationId || null;
   let running = false;
@@ -18,6 +19,7 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
   let disposed = false;
   let model = '';
   let limits = [];
+  let reloadPending = false; // 모드가 바뀌어, 지금 응답이 끝나면 프로세스를 새로 띄워야 한다
 
   function writeMcpConfig() {
     fs.mkdirSync(tempDir, { recursive: true });
@@ -35,10 +37,20 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
     return file;
   }
 
+  // 프로세스를 내려 둔다. 다음 메시지 때 같은 대화를 이어서(--resume) 새 설정으로 다시 띄운다.
+  function dropProcess() {
+    reloadPending = false;
+    if (!child) return;
+    const proc = child;
+    child = null;
+    killTree(proc);
+  }
+
   function finishTurn(error) {
     if (!running && !error) return;
     running = false;
     emit({ type: 'turn', state: 'idle', error: error || '' });
+    if (reloadPending) dropProcess();
   }
 
   // 응답이 끝날 때 오는 사용량을 화면용으로 정리한다.
@@ -123,6 +135,7 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
       '--permission-prompt-tool',
       'mcp__deck__approve',
     ];
+    args.push(...getModeArgs());
     if (sessionId) args.push('--resume', sessionId);
     const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
     child = proc;
@@ -174,6 +187,11 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
       child = null;
       killTree(proc);
       finishTurn('중단했습니다.');
+    },
+    // 모드가 바뀌었을 때 부른다. 응답 중이면 끝난 뒤에, 아니면 바로 프로세스를 내린다.
+    reload() {
+      if (running) reloadPending = true;
+      else dropProcess();
     },
     dispose() {
       disposed = true;

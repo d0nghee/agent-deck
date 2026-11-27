@@ -10,10 +10,10 @@ const { resolveCommand, spawnCli, killTree, readJsonLines } = require('./resolve
 const { cliEnv } = require('../env');
 const codexHistory = require('../history/codex');
 
-const SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'];
 const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
-function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox, tempDir, paneId }) {
+// getMode(): 지금 칸에 설정된 모드(샌드박스 범위). modes.js에서 검증된 값이 온다.
+function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, tempDir, paneId }) {
   let child = null;
   let threadId = conversationId || null;
   let running = false;
@@ -134,11 +134,10 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox
       emit({ type: 'turn', state: 'running' });
       try {
         const resolved = await resolveCommand(shell, command);
-        const sandbox = SANDBOXES.includes(getSandbox()) ? getSandbox() : 'workspace-write';
         const args = threadId ? ['exec', 'resume', threadId] : ['exec'];
         // -i는 여러 값을 받으므로 파일마다 따로 적고, 프롬프트 자리('-')와 붙지 않게 다른 옵션 앞에 둔다.
         for (const file of saveImages(images)) args.push('-i', file);
-        args.push('--json', '--skip-git-repo-check', '-c', `sandbox_mode=${sandbox}`, '-');
+        args.push('--json', '--skip-git-repo-check', '-c', `sandbox_mode=${getMode()}`, '-');
         const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
         child = proc;
         stderrTail = '';
@@ -177,4 +176,4 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getSandbox
   };
 }
 
-module.exports = { createCodexChat, SANDBOXES };
+module.exports = { createCodexChat };

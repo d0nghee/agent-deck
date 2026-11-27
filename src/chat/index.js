@@ -15,7 +15,8 @@
 
 const net = require('node:net');
 const { createClaudeChat } = require('./claude');
-const { createCodexChat, SANDBOXES } = require('./codex');
+const { createCodexChat } = require('./codex');
+const modes = require('../modes');
 
 const KINDS = ['claude', 'codex'];
 
@@ -95,9 +96,17 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
       emit: (event) => emit(pane.id, event),
     };
     if (agent.history === 'claude') {
-      chat = createClaudeChat({ ...common, paneId: pane.id, pipePath, tempDir, nodePath });
+      chat = createClaudeChat({
+        ...common,
+        paneId: pane.id,
+        pipePath,
+        tempDir,
+        nodePath,
+        getModeArgs: () => modes.launchArgs(agent.command, pane.mode),
+      });
     } else if (agent.history === 'codex') {
-      chat = createCodexChat({ ...common, getSandbox: () => pane.sandbox, tempDir, paneId: pane.id });
+      // Codex 채팅은 허용 범위를 -c sandbox_mode로 넘긴다. 명령이 codex가 아니어도 그 목록에서 고른다.
+      chat = createCodexChat({ ...common, getMode: () => modes.normalize('codex', pane.mode), tempDir, paneId: pane.id });
     } else {
       throw new Error('이 에이전트는 채팅 화면을 지원하지 않습니다.');
     }
@@ -109,6 +118,11 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
     supports: (agent) => Boolean(agent && agent.command && KINDS.includes(agent.history)),
     ensure,
     close,
+    // 칸의 모드가 바뀌었을 때: 오래 떠 있는 드라이버는 새 설정으로 다시 뜨게 한다.
+    modeChanged(paneId) {
+      const chat = chats.get(paneId);
+      if (chat && chat.reload) chat.reload();
+    },
     interrupt(paneId) {
       const chat = chats.get(paneId);
       if (chat) chat.interrupt();
@@ -128,4 +142,4 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
   };
 }
 
-module.exports = { createChatManager, CHAT_KINDS: KINDS, SANDBOXES };
+module.exports = { createChatManager, CHAT_KINDS: KINDS };

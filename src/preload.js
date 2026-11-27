@@ -23,7 +23,8 @@ contextBridge.exposeInMainWorld('deck', {
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
 
   setPaneView: (args) => ipcRenderer.invoke('pane:setView', args),
-  setPaneSandbox: (args) => ipcRenderer.invoke('pane:setSandbox', args),
+  setPaneMode: (args) => ipcRenderer.invoke('pane:setMode', args),
+  modeCatalog: () => ipcRenderer.invoke('modes:catalog'),
 
   openChat: (args) => ipcRenderer.invoke('chat:open', args),
   sendChat: (args) => ipcRenderer.invoke('chat:send', args),
