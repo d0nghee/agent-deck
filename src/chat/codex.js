@@ -149,11 +149,14 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, g
         });
         proc.stdin.on('error', () => {});
         proc.on('error', (error) => {
-          if (child === proc) child = null;
+          if (child !== proc) return;
+          child = null;
           finishTurn(`실행 실패: ${error.message}`);
         });
         proc.on('exit', (code) => {
-          if (child === proc) child = null;
+          // 다음 메시지를 이미 새 프로세스로 보낸 뒤에 이전 프로세스가 끝나는 경우가 있다. 그때는 새 턴을 끝내면 안 된다.
+          if (child !== proc) return;
+          child = null;
           if (disposed) return;
           if (running) finishTurn(code === 0 ? '' : stderrTail.trim() || `Codex가 종료되었습니다 (코드 ${code}).`);
         });

@@ -308,6 +308,7 @@ function createPane(paneId) {
     startedAt: 0,
     knownIds: null, // 실행 시점에 이미 있던 대화 ID들. 새로 생긴 대화를 알아볼 때 쓴다.
     busy: false,
+    queue: [], // 응답 중에 보낸 메시지 [{ id, text, images, direct }]
     attention: false,
     idleTimer: null,
     observer: null,
@@ -426,7 +427,10 @@ function createPane(paneId) {
   }
 
   root.addEventListener('mousedown', () => setFocus(paneId));
-  folder.addEventListener('click', () => changeFolder(pane));
+  folder.addEventListener('click', (e) => {
+    e.stopPropagation();
+    changeFolder(pane, folder);
+  });
   modeSelect.addEventListener('change', () => changeMode(pane, modeSelect.value));
   modelSelect.addEventListener('change', () => changeModel(pane, modelSelect.value));
 
@@ -797,15 +801,21 @@ function renderFocus() {
   refreshGit();
 }
 
-async function changeFolder(pane) {
+// 칸의 작업 폴더를 바꾼다. 폴더 이름을 누르면 최근 폴더 목록이 뜬다.
+// 대화는 시작한 폴더에 묶여 있어서, 이미 진행 중인 대화가 있으면 새 폴더에서 새 대화로 시작한다.
+function changeFolder(pane, anchor) {
   const entry = entryOf(pane.id);
   if (!entry) return;
-  const picked = await deck.pickFolder(entry.cwd);
-  if (!picked || samePath(picked, entry.cwd)) return;
-  const message = `"${paneLabel(pane.id)}" 칸의 폴더를 바꿀까요?\n${picked}\n\n실행 중인 CLI를 끝내고 새 폴더에서 새 대화를 시작합니다.`;
-  if (!deck.confirm(message)) return;
-  pane.started = false; // 화면 정리 단계에서 새 폴더로 다시 실행된다
-  applyConfig(await deck.setPaneCwd({ paneId: pane.id, cwd: picked }));
+  chooseFolder(anchor || pane.root, async (picked) => {
+    const current = entryOf(pane.id);
+    if (!current || !picked || samePath(picked, current.cwd)) return;
+    // 아직 아무것도 보내지 않은 새 대화면 묻지 않고 바로 바꾼다.
+    const untouched = !current.conversationId && !pane.busy;
+    const message = `"${paneLabel(pane.id)}" 칸의 폴더를 바꿀까요?\n${picked}\n\n지금 대화를 닫고 새 폴더에서 새 대화를 시작합니다.`;
+    if (!untouched && !deck.confirm(message)) return;
+    pane.started = false; // 화면 정리 단계에서 새 폴더로 다시 실행된다
+    applyConfig(await deck.setPaneCwd({ paneId: pane.id, cwd: picked }));
+  });
 }
 
 // 새 칸을 연다. resumeId가 있으면 그 대화를 이어 연다.
@@ -1515,6 +1525,60 @@ window.addEventListener('focus', () => {
   }
 });
 
+// ---------- 응답 중에 보내기 ----------
+// 응답 중인 칸에 보낸 메시지는 바로 받아 화면 아래에 흐리게 둔다.
+//  - Claude Code: CLI에 바로 넘긴다(direct). CLI가 지금 턴 안에서 읽거나 다음 턴으로 처리한다.
+//  - 그 밖(Codex, Antigravity): 앱이 들고 있다가 지금 턴이 끝나면 순서대로 보낸다. 그 전에는 취소할 수 있다.
+function deliverChat(pane, text, images) {
+  setPaneState(pane, { busy: true, attention: false });
+  deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
+    pane.chat.handle({ type: 'turn', state: 'idle', error: errorText(error) });
+    pane.queue = [];
+    pane.chat.clearPending();
+    setPaneState(pane, { busy: false });
+  });
+}
+
+function sendToChat(pane, text, images) {
+  if (!pane.busy) {
+    pane.chat.addUser(text, images);
+    deliverChat(pane, text, images);
+    return;
+  }
+  const entry = entryOf(pane.id);
+  const direct = Boolean(entry) && chatKind(agentOf(entry.agentId)) === 'claude';
+  const id = `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  pane.queue.push({ id, text, images, direct });
+  pane.chat.addPending(
+    id,
+    text,
+    images,
+    direct
+      ? null
+      : () => {
+          pane.queue = pane.queue.filter((item) => item.id !== id);
+        },
+  );
+  if (direct) deliverChat(pane, text, images);
+}
+
+// 턴이 끝났을 때: 남은 대기 메시지를 처리한다. 다음 메시지를 보냈으면 참을 돌려준다.
+function drainQueue(pane, failed) {
+  if (failed) {
+    pane.queue = [];
+    pane.chat.clearPending();
+    return false;
+  }
+  // CLI에 이미 넘긴 것 중 남은 것은 지금 턴 안에서 읽힌 것이다.
+  for (const item of pane.queue.filter((queued) => queued.direct)) pane.chat.startPending(item.id);
+  pane.queue = pane.queue.filter((queued) => !queued.direct);
+  const next = pane.queue.shift();
+  if (!next) return false;
+  pane.chat.startPending(next.id);
+  deliverChat(pane, next.text, next.images);
+  return true;
+}
+
 // ---------- 예상 질문 ----------
 // 에이전트가 예측한 "다음에 보낼 말"을 입력창의 안내 글 자리에 보여 준다. 입력창이 비어 있을 때 Tab으로 채운다.
 // 대상이 한 칸일 때만, 그 칸이 쉬고 있을 때만 보인다. 자동으로 보내지는 않는다.
@@ -1561,8 +1625,18 @@ deck.onChatEvent(({ paneId, event }) => {
   if (event.type === 'turn') {
     if (event.state === 'running') {
       pane.suggestion = '';
+      if (event.next) {
+        // Claude Code가 받아 둔 메시지로 다음 턴을 시작했다.
+        const index = pane.queue.findIndex((item) => item.direct);
+        if (index >= 0) pane.chat.startPending(pane.queue.splice(index, 1)[0].id);
+      }
       setPaneState(pane, { busy: true, attention: false });
     } else {
+      pane.busy = false;
+      if (drainQueue(pane, Boolean(event.error))) {
+        refreshHistory();
+        return; // 대기하던 다음 메시지를 보냈다. 아직 끝난 게 아니다.
+      }
       setPaneState(pane, { busy: false, attention: !document.hasFocus() });
       updatePromptHint();
       notifyAway(pane, event.error ? `응답이 중단되었습니다: ${event.error}` : '응답이 끝났습니다.');
@@ -1651,12 +1725,66 @@ async function togglePin(agent, item) {
 }
 
 // pin: { active, onToggle } — 있으면 행 오른쪽에 고정 표시를 단다.
-function historyRow({ color, title, meta, open, tooltip, onClick, pin }) {
+const RENAME_ICON =
+  '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13l-3.5.5L3 10z"/></svg>';
+
+// 사용자가 붙인 이름이 있으면 그것을, 없으면 원래 제목을 쓴다.
+function titleOf(item) {
+  return (state.config.titles && state.config.titles[item.id]) || item.title;
+}
+
+// 목록의 제목 자리에서 바로 이름을 고친다. Enter로 저장, Esc로 취소, 비우면 원래 제목으로 돌아간다.
+function startRename(row, id, current) {
+  const titleNode = row.querySelector('.h-title');
+  const input = el('input', 'h-rename');
+  input.type = 'text';
+  input.value = current;
+  input.maxLength = 120;
+  input.spellcheck = false;
+  state.renaming = true; // 고치는 동안에는 목록을 다시 그리지 않는다
+  titleNode.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    state.renaming = false;
+    if (save && input.value.trim() !== current) {
+      try {
+        state.config = await deck.setTitle({ id, title: input.value });
+      } catch (error) {
+        toast(errorText(error));
+      }
+    }
+    renderAgents();
+  };
+  input.addEventListener('click', (e) => e.stopPropagation());
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && !e.isComposing) finish(true);
+    else if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+// renameId: 대화 ID를 주면 이름을 고치는 버튼이 붙는다.
+function historyRow({ color, title, meta, open, tooltip, onClick, pin, renameId }) {
   const row = el('div', `h-row ${open ? 'open' : ''}`);
   row.title = tooltip;
   const text = el('div', 'h-text');
   text.append(el('div', 'h-title', title), el('div', 'h-meta', meta));
   row.append(swatch(color), text);
+  if (renameId) {
+    const button = el('button', 'h-pin h-edit');
+    button.innerHTML = RENAME_ICON;
+    button.title = '이름 바꾸기';
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      startRename(row, renameId, title);
+    });
+    row.append(button);
+  }
   if (pin) {
     const button = el('button', `h-pin ${pin.active ? 'active' : ''}`);
     button.innerHTML = PIN_ICON;
@@ -1673,6 +1801,7 @@ function historyRow({ color, title, meta, open, tooltip, onClick, pin }) {
 }
 
 function renderAgents() {
+  if (state.renaming) return;
   const list = $('#agent-list');
   const scroll = list.scrollTop;
   list.replaceChildren();
@@ -1715,7 +1844,7 @@ function renderAgents() {
         add,
         items.length
           ? items.map((item) => ({
-              label: item.title,
+              label: titleOf(item),
               sub: baseName(item.cwd),
               onClick: () => openConversation(item, agent, false),
             }))
@@ -1744,7 +1873,8 @@ function renderAgents() {
       group.append(
         historyRow({
           color: agent.color,
-          title: entry.conversationId ? '진행 중인 대화' : '새 대화',
+          title: entry.conversationId ? titleOf({ id: entry.conversationId, title: '진행 중인 대화' }) : '새 대화',
+          renameId: entry.conversationId || undefined,
           meta: `${baseName(entry.cwd)} · 열려 있음`,
           open: true,
           tooltip: `${entry.cwd}\n클릭하면 이 칸으로 이동합니다`,
@@ -1773,10 +1903,11 @@ function renderAgents() {
         group.append(
           historyRow({
             color: agent.color,
-            title: pin.title,
+            title: titleOf(pin),
+            renameId: pin.id,
             meta: baseName(pin.cwd) || '폴더 알 수 없음',
             open: false,
-            tooltip: `${pin.title}\n${pin.cwd}`,
+            tooltip: `${titleOf(pin)}\n${pin.cwd}`,
             onClick: (e) => openConversation(item, agent, e.ctrlKey),
             pin: { active: true, onToggle: () => togglePin(agent, item) },
           }),
@@ -1800,10 +1931,11 @@ function renderAgents() {
         group.append(
           historyRow({
             color: agent.color,
-            title: item.title,
+            title: titleOf(item),
+            renameId: item.id,
             meta: [baseName(item.cwd) || '폴더 알 수 없음', item.updatedAt ? relativeTime(item.updatedAt) : ''].filter(Boolean).join(' · '),
             open: Boolean(openIn),
-            tooltip: `${item.title}\n${item.cwd || '폴더 알 수 없음'}\n클릭: 이어서 열기 · Ctrl+클릭: 새 칸에서 열기`,
+            tooltip: `${titleOf(item)}\n${item.cwd || '폴더 알 수 없음'}\n클릭: 이어서 열기 · Ctrl+클릭: 새 칸에서 열기`,
             onClick: (e) => openConversation(item, agent, e.ctrlKey),
             pin: { active: pinnedIds.has(item.id), onToggle: () => togglePin(agent, item) },
           }),
@@ -1859,7 +1991,8 @@ function renderAgents() {
           for (const item of automated) {
             const row = historyRow({
               color: agent.color,
-              title: item.title,
+              title: titleOf(item),
+              renameId: item.id,
               meta: `${baseName(item.cwd) || '폴더 알 수 없음'} · ${relativeTime(item.updatedAt)}`,
               open: Boolean(openConversations.get(item.id)),
               tooltip: `${item.title}\n${item.cwd || '폴더 알 수 없음'}\n자동 실행된 대화 · 클릭: 이어서 열기`,
@@ -2028,11 +2161,6 @@ function sendPrompt() {
     toast('보낼 대상을 하나 이상 고르세요.');
     return;
   }
-  const stillBusy = panes.filter((pane) => pane.chat && pane.busy);
-  if (stillBusy.length) {
-    toast(`${stillBusy.map((pane) => paneLabel(pane.id)).join(', ')} 칸이 아직 응답 중입니다. 끝난 뒤에 보내 주세요.`);
-    return;
-  }
   const terminals = panes.filter((pane) => !pane.chat);
   if (images.length && terminals.length) {
     toast(`${terminals.map((pane) => paneLabel(pane.id)).join(', ')} 칸은 터미널 화면이라 이미지를 보낼 수 없습니다. 대상에서 빼거나 채팅 화면으로 전환하세요.`);
@@ -2040,13 +2168,7 @@ function sendPrompt() {
   }
   for (const pane of panes) {
     if (pane.chat) {
-      const send = () => {
-        pane.chat.addUser(text, images);
-        deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
-          pane.chat.handle({ type: 'turn', state: 'idle', error: errorText(error) });
-          setPaneState(pane, { busy: false });
-        });
-      };
+      const send = () => sendToChat(pane, text, images);
       // 대화 중간을 보고 있었다면 최신 내용으로 돌아간 뒤에 보낸다.
       if (pane.chat.isDetached()) showLatest(pane).then(send);
       else send();

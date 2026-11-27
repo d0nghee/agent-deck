@@ -166,6 +166,17 @@ function resumeByIdCommand(agent, id) {
 
 const MAX_PINS = 100;
 
+// 사용자가 붙인 대화 이름 { 대화 ID: 이름 }. 이 앱 안에서만 쓰고, CLI의 기록 파일은 건드리지 않는다.
+function cleanTitles(raw) {
+  const result = {};
+  if (!raw || typeof raw !== 'object') return result;
+  for (const [id, title] of Object.entries(raw).slice(-3000)) {
+    const text = typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+    if (isResumeId(id) && text) result[id] = text;
+  }
+  return result;
+}
+
 // 고정한 대화 목록을 바로잡는다: 에이전트가 있고 대화 ID 형식이 맞는 것만, 같은 대화는 한 번만.
 function cleanPins(list, agents) {
   if (!Array.isArray(list)) return [];
@@ -284,6 +295,7 @@ function loadConfig() {
     ownConversations: Array.isArray(raw.ownConversations) ? raw.ownConversations.filter(isResumeId).slice(-500) : [],
     // 고정한 대화(즐겨찾기). 왼쪽 목록 맨 위와 ＋ 메뉴에 나온다.
     pins: cleanPins(raw.pins, agents),
+    titles: cleanTitles(raw.titles),
     // 화면 확대 비율(Ctrl +/-로 조절)
     zoom: clampZoom(raw.zoom),
   };
@@ -584,6 +596,16 @@ function registerIpc() {
   ipcMain.on('dialog:alert', (event, message) => {
     messageBox(event, message, ['확인']);
     event.returnValue = true;
+  });
+
+  // 대화 이름을 바꾼다. 빈 이름이면 원래 제목으로 되돌린다.
+  ipcMain.handle('titles:set', (_e, { id, title }) => {
+    if (!isResumeId(id)) throw new Error('이름을 바꿀 수 없는 대화입니다.');
+    const next = { ...config.titles, [id]: title };
+    if (typeof title !== 'string' || !title.trim()) delete next[id];
+    config.titles = cleanTitles(next);
+    saveConfig();
+    return config;
   });
 
   // 데스크톱 앱(Codex, Claude)에서 고정해 둔 대화. 읽기만 한다.

@@ -20,6 +20,9 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
   let model = '';
   let limits = [];
   let reloadPending = false; // 모드가 바뀌어, 지금 응답이 끝나면 프로세스를 새로 띄워야 한다
+  // 응답 중에 보낸 메시지 수. CLI가 받아 두었다가 지금 턴 안에서 읽거나, 턴이 끝난 뒤 다음 턴으로 처리한다.
+  let queued = 0;
+  let nextTurnTimer = null; // 턴이 끝났을 때, 받아 둔 메시지로 다음 턴이 시작되는지 잠깐 기다린다
 
   function writeMcpConfig() {
     fs.mkdirSync(tempDir, { recursive: true });
@@ -47,6 +50,11 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
   }
 
   function finishTurn(error) {
+    if (nextTurnTimer) {
+      clearTimeout(nextTurnTimer);
+      nextTurnTimer = null;
+    }
+    queued = 0;
     if (!running && !error) return;
     running = false;
     emit({ type: 'turn', state: 'idle', error: error || '' });
@@ -77,6 +85,13 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
       sessionId = record.session_id;
       model = record.model || model;
       emit({ type: 'session', id: sessionId });
+      if (nextTurnTimer) {
+        // 받아 둔 메시지로 다음 턴이 시작됐다.
+        clearTimeout(nextTurnTimer);
+        nextTurnTimer = null;
+        queued = Math.max(0, queued - 1);
+        emit({ type: 'turn', state: 'running', next: true });
+      }
       return;
     }
     if (record.type === 'rate_limit_event' && record.rate_limit_info) {
@@ -119,7 +134,16 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
       if (text) emit({ type: 'suggestion', text });
     } else if (record.type === 'result') {
       emit({ type: 'usage', usage: usageFromResult(record) });
-      finishTurn(record.is_error ? String(record.result || record.subtype || '오류가 발생했습니다.') : '');
+      if (record.is_error || queued === 0) {
+        finishTurn(record.is_error ? String(record.result || record.subtype || '오류가 발생했습니다.') : '');
+      } else if (!nextTurnTimer) {
+        // 응답 중에 보낸 메시지가 있다. CLI가 그것으로 다음 턴을 곧 시작하면 계속 응답 중으로 두고,
+        // 이미 지금 턴 안에서 읽었다면 다음 턴이 없으므로 잠시 뒤 끝난 것으로 본다.
+        nextTurnTimer = setTimeout(() => {
+          nextTurnTimer = null;
+          finishTurn('');
+        }, 3000);
+      }
     }
   }
 
@@ -167,9 +191,13 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
   return {
     // images: [{ mediaType, data(base64) }]
     async send(text, images = []) {
-      if (running) throw new Error('이전 응답이 아직 끝나지 않았습니다.');
-      running = true;
-      emit({ type: 'turn', state: 'running' });
+      // 응답 중에도 받는다: CLI에 바로 넘기면 CLI가 알아서 끼워 넣거나 다음 턴으로 처리한다.
+      const during = running;
+      if (during) queued += 1;
+      else {
+        running = true;
+        emit({ type: 'turn', state: 'running' });
+      }
       try {
         await ensureProcess();
         const content = images.length

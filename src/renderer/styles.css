@@ -689,6 +689,46 @@ body {
   cursor: text;
 }
 
+.chat-pending {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 0 24px;
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+
+.chat-pending:empty {
+  display: none;
+}
+
+.chat-pending .msg-user {
+  margin: 8px 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-pending .bubble {
+  opacity: 0.55;
+  border: 1px dashed var(--line);
+}
+
+.pending-cancel {
+  order: -1;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.pending-cancel:hover {
+  color: var(--text);
+}
+
 #prompt.suggested::placeholder {
   color: color-mix(in srgb, var(--text) 55%, transparent);
 }
@@ -2512,6 +2552,23 @@ body {
 
 .h-pin.active {
   color: var(--accent);
+}
+
+.h-rename {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--text);
+  font: inherit;
+  padding: 1px 4px;
+  outline: 0;
+}
+
+.pane-folder::after {
+  content: '▾';
+  margin-left: 4px;
+  opacity: 0.55;
 }
 
 .h-pin.active svg {

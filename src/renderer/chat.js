@@ -180,7 +180,10 @@ function createChatView(handlers) {
   const workingText = chatEl('span', 'chat-working-text', '');
   const workingTime = chatEl('span', 'chat-working-time', '');
   working.append(dots, workingText, workingTime, stop);
-  root.append(list, working);
+  // 응답 중에 보낸 메시지는 차례가 올 때까지 여기에 흐리게 둔다.
+  const pendingBox = chatEl('div', 'chat-pending');
+  const pendings = new Map(); // id -> { row, text, images }
+  root.append(list, pendingBox, working);
 
   const tools = new Map(); // 도구 ID -> 카드 구성 요소
   const permissions = new Map(); // requestId -> 카드
@@ -509,6 +512,46 @@ function createChatView(handlers) {
     if (stick) scrollToEnd();
   }
 
+  // 대기 중인 메시지. onCancel이 있으면 취소 버튼을 붙인다(아직 CLI에 넘기지 않은 것만 취소할 수 있다).
+  function addPending(id, text, images = [], onCancel = null) {
+    const row = chatEl('div', 'msg-user pending');
+    const column = chatEl('div', 'msg-user-col');
+    column.append(chatEl('div', 'bubble', images.length ? `${text}  (이미지 ${images.length})` : text));
+    row.append(column);
+    if (onCancel) {
+      const cancel = chatEl('button', 'pending-cancel', '×');
+      cancel.type = 'button';
+      cancel.title = '보내지 않기';
+      cancel.addEventListener('click', () => {
+        removePending(id);
+        onCancel();
+      });
+      row.append(cancel);
+    }
+    pendingBox.append(row);
+    pendings.set(id, { row, text, images });
+    root.scrollTop = root.scrollHeight;
+  }
+
+  function removePending(id) {
+    const pending = pendings.get(id);
+    if (!pending) return null;
+    pending.row.remove();
+    pendings.delete(id);
+    return pending;
+  }
+
+  // 차례가 된 메시지를 보통 말풍선으로 옮긴다.
+  function startPending(id) {
+    const pending = removePending(id);
+    if (pending) addUser(pending.text, pending.images);
+  }
+
+  function clearPending() {
+    pendingBox.replaceChildren();
+    pendings.clear();
+  }
+
   // images: [{ mediaType, data(base64) }] — 첨부한 이미지는 말풍선 위에 작게 보여 준다.
   function addUser(text, images = []) {
     clearEmpty();
@@ -742,6 +785,10 @@ function createChatView(handlers) {
   return {
     root,
     addUser,
+    addPending,
+    startPending,
+    removePending,
+    clearPending,
     // 에이전트 이름과 색. 아바타와 강조 색에 쓴다.
     setAgent(name, color) {
       agentName = name;
@@ -756,6 +803,7 @@ function createChatView(handlers) {
       const items = Array.isArray(page) ? page : (page && page.items) || [];
       const paged = !Array.isArray(page) && page;
       loadSeq += 1;
+      clearPending();
       loadingEarlier = false;
       loadingLater = false;
       earlier = paged ? { before: page.before, more: Boolean(page.more) } : { before: 0, more: false };

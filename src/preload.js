@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('deck', {
   alert: (message) => {
     ipcRenderer.sendSync('dialog:alert', String(message));
   },
+  setTitle: (args) => ipcRenderer.invoke('titles:set', args),
   togglePin: (pin) => ipcRenderer.invoke('pins:toggle', pin),
   desktopPins: (agentId) => ipcRenderer.invoke('pins:desktop', agentId),
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
