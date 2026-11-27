@@ -2161,7 +2161,8 @@ body {
 
 /* ---------- 상단 메뉴바 ---------- */
 #app {
-  grid-template-rows: 30px minmax(0, 1fr);
+  /* 맨 윗줄은 창 버튼과 같은 높이. 글자 크기를 바꿔도 화면에서는 같은 높이로 보인다. */
+  grid-template-rows: env(titlebar-area-height, calc(32px / var(--app-zoom, 1))) minmax(0, 1fr);
 }
 
 #menubar {
@@ -2171,8 +2172,14 @@ body {
   align-items: center;
   gap: 2px;
   padding: 0 8px;
+  /* 창 버튼(최소화·최대화·닫기)이 겹쳐 그려지는 오른쪽 자리를 비운다. */
+  padding-right: calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) * var(--app-zoom, 1) + 8px);
+  /* 글자 크기(확대 배율)의 영향을 받지 않게 거꾸로 확대한다. */
+  zoom: calc(1 / var(--app-zoom, 1));
   background: #101216;
   border-bottom: 1px solid var(--line);
+  /* 메뉴 줄의 빈 곳을 잡고 창을 옮긴다. */
+  -webkit-app-region: drag;
 }
 
 #sidebar,
@@ -2190,6 +2197,7 @@ body {
   padding: 4px 10px;
   border-radius: 5px;
   cursor: pointer;
+  -webkit-app-region: no-drag;
 }
 
 .menubar-item:hover,

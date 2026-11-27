@@ -2382,7 +2382,13 @@ async function init() {
     }
     runUpdates(true);
   });
-  deck.onZoomChanged((zoom) => toast(`글자 크기 ${Math.round(zoom * 100)}%`, 1200));
+  // 맨 윗줄(메뉴 줄)은 글자 크기를 바꿔도 같은 크기로 보이게, 확대 배율을 거꾸로 적용한다.
+  const keepTitleBarSize = (zoom) => document.documentElement.style.setProperty('--app-zoom', String(zoom || 1));
+  keepTitleBarSize(state.config.zoom);
+  deck.onZoomChanged((zoom) => {
+    keepTitleBarSize(zoom);
+    toast(`글자 크기 ${Math.round(zoom * 100)}%`, 1200);
+  });
   // 글자 크기: Ctrl + / Ctrl - 로 화면 전체를 키우고 줄이며, Ctrl 0 으로 되돌린다.
   // 터미널 칸에 포커스가 있어도 동작하도록 다른 처리보다 먼저(capture) 받는다.
   window.addEventListener(

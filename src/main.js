@@ -842,6 +842,10 @@ function createWindow() {
     title: 'Agent Deck',
     icon: ICON_PATH,
     autoHideMenuBar: true,
+    // Windows 기본 제목 표시줄을 숨기고 앱의 메뉴 줄을 창 맨 윗줄로 쓴다. 창 버튼만 그 위에 겹쳐 그린다.
+    ...(process.platform === 'win32'
+      ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#101216', symbolColor: '#c3c9d4', height: 32 } }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
