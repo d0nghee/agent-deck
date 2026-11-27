@@ -64,6 +64,8 @@ contextBridge.exposeInMainWorld('deck', {
   subTranscript: (args) => ipcRenderer.invoke('history:subTranscript', args),
   transcript: (args) => ipcRenderer.invoke('history:transcript', args),
   transcriptPage: (args) => ipcRenderer.invoke('history:page', args),
+  transcriptAt: (args) => ipcRenderer.invoke('history:pageAt', args),
+  searchConversation: (args) => ipcRenderer.invoke('history:search', args),
   historyKinds: () => ipcRenderer.invoke('history:kinds'),
   historyAll: () => ipcRenderer.invoke('history:all'),
 

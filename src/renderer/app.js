@@ -324,9 +324,17 @@ function createPane(paneId) {
         if (!entry || !entry.conversationId || !agent || !agent.history) return null;
         return deck.transcriptPage({ kind: agent.history, id: entry.conversationId, before });
       },
+      // 검색으로 대화 중간에 들어갔을 때 아래쪽을 이어서 불러온다.
+      onLoadLater: (after) => {
+        const entry = entryOf(paneId);
+        const agent = entry ? agentOf(entry.agentId) : null;
+        if (!entry || !entry.conversationId || !agent || !agent.history) return null;
+        return deck.transcriptAt({ kind: agent.history, id: entry.conversationId, offset: after });
+      },
+      onLatest: () => showLatest(pane),
       onOpenSubagent: (toolUseId, input) => openSubagentByTool(pane, toolUseId, input),
     });
-    root.append(head, subStrip, pane.chat.root);
+    root.append(head, subStrip, buildPaneSearch(pane), pane.chat.root);
   } else {
     // 여백은 바깥 상자에 두고, 터미널 크기는 여백 없는 안쪽 상자 기준으로 맞춘다.
     const termBox = el('div', 'pane-term');
@@ -385,9 +393,15 @@ function createPane(paneId) {
   root.append(toBottom);
   if (pane.chat) {
     const view = pane.chat.root;
-    const sync = () => toBottom.classList.toggle('away', view.scrollHeight - view.scrollTop - view.clientHeight > 80);
+    // 검색으로 대화 중간에 들어가 있으면, 이 버튼이 최신 내용으로 돌아가는 길이다.
+    const sync = () =>
+      toBottom.classList.toggle('away', pane.chat.isDetached() || view.scrollHeight - view.scrollTop - view.clientHeight > 80);
     view.addEventListener('scroll', sync, { passive: true });
-    toBottom.addEventListener('click', () => view.scrollTo({ top: view.scrollHeight, behavior: 'smooth' }));
+    pane.syncBottom = sync;
+    toBottom.addEventListener('click', () => {
+      if (pane.chat.isDetached()) showLatest(pane);
+      else view.scrollTo({ top: view.scrollHeight, behavior: 'smooth' });
+    });
   } else {
     const sync = () => {
       const buffer = pane.term.buffer.active;
@@ -816,6 +830,7 @@ function showShortcuts() {
       'Enter            메시지 보내기',
       'Shift + Enter    줄바꿈',
       'Ctrl + V         입력창에 이미지 붙여넣기',
+      'Ctrl + F         선택한 칸의 대화 안에서 찾기',
       'Ctrl + B         대화 목록 접기/펼치기',
       'Ctrl + Shift + G Git 패널 접기/펼치기',
       'Ctrl + / Ctrl -  글자 크게 / 작게',
@@ -1988,11 +2003,16 @@ function sendPrompt() {
   }
   for (const pane of panes) {
     if (pane.chat) {
-      pane.chat.addUser(text, images);
-      deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
-        pane.chat.handle({ type: 'turn', state: 'idle', error: errorText(error) });
-        setPaneState(pane, { busy: false });
-      });
+      const send = () => {
+        pane.chat.addUser(text, images);
+        deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
+          pane.chat.handle({ type: 'turn', state: 'idle', error: errorText(error) });
+          setPaneState(pane, { busy: false });
+        });
+      };
+      // 대화 중간을 보고 있었다면 최신 내용으로 돌아간 뒤에 보낸다.
+      if (pane.chat.isDetached()) showLatest(pane).then(send);
+      else send();
       continue;
     }
     // term.paste는 CLI가 켜 둔 bracketed paste 모드를 따라 여러 줄을 한 번에 넣어 준다.
@@ -2006,6 +2026,139 @@ function sendPrompt() {
   state.attachments = [];
   renderAttachments();
   autoGrow();
+}
+
+// ---------- 대화 안에서 찾기 ----------
+
+const SEARCH_ICON =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2L13.5 13.5"/></svg>';
+const TOOL_ICON =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4L2 8l3 4M11 4l3 4-3 4"/></svg>';
+
+// 그 칸의 대화를 기록에서 찾을 수 있는지(대화가 정해져 있고, 기록을 읽을 수 있는 에이전트인지)
+function searchTarget(pane) {
+  const entry = entryOf(pane.id);
+  const agent = entry ? agentOf(entry.agentId) : null;
+  if (!pane.chat || !entry || !entry.conversationId || !agent || !agent.history) return null;
+  return { kind: agent.history, id: entry.conversationId };
+}
+
+function buildPaneSearch(pane) {
+  const box = el('div', 'pane-search hidden');
+  const bar = el('div', 'pane-search-bar');
+  const icon = el('span', 'pane-search-icon');
+  icon.innerHTML = SEARCH_ICON;
+  const input = el('input', 'pane-search-input');
+  input.type = 'text';
+  input.placeholder = '검색';
+  input.spellcheck = false;
+  const count = el('span', 'pane-search-count');
+  const tools = el('button', 'pane-search-tools');
+  tools.type = 'button';
+  tools.title = '도구 내용 포함';
+  tools.innerHTML = TOOL_ICON;
+  const close = el('button', 'pane-search-close', '×');
+  close.type = 'button';
+  const results = el('div', 'pane-search-results hidden');
+  bar.append(icon, input, count, tools, close);
+  box.append(bar, results);
+  pane.search = { box, input, count, tools, results, seq: 0, timer: 0 };
+
+  input.addEventListener('input', () => {
+    clearTimeout(pane.search.timer);
+    pane.search.timer = setTimeout(() => runPaneSearch(pane), 250);
+  });
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') closePaneSearch(pane);
+    else if (e.key === 'Enter') {
+      clearTimeout(pane.search.timer);
+      runPaneSearch(pane);
+    }
+  });
+  input.addEventListener('focus', () => {
+    if (results.children.length) results.classList.remove('hidden');
+  });
+  tools.addEventListener('click', () => {
+    tools.classList.toggle('on');
+    runPaneSearch(pane);
+  });
+  close.addEventListener('click', () => closePaneSearch(pane));
+  return box;
+}
+
+function openPaneSearch(pane) {
+  if (!pane.search || !searchTarget(pane)) return;
+  pane.search.box.classList.remove('hidden');
+  pane.search.input.focus();
+  pane.search.input.select();
+}
+
+function closePaneSearch(pane) {
+  if (!pane.search) return;
+  pane.search.seq += 1;
+  pane.search.box.classList.add('hidden');
+  pane.search.results.classList.add('hidden');
+}
+
+async function runPaneSearch(pane) {
+  const search = pane.search;
+  const target = searchTarget(pane);
+  const query = search.input.value.trim();
+  const seq = ++search.seq;
+  if (!target || query.length < 2) {
+    search.results.replaceChildren();
+    search.results.classList.add('hidden');
+    search.count.textContent = '';
+    return;
+  }
+  search.box.classList.add('busy');
+  let found = { total: 0, results: [] };
+  try {
+    found = await deck.searchConversation({ ...target, query, tools: search.tools.classList.contains('on') });
+  } catch {
+    // 찾지 못한 것으로 본다.
+  }
+  if (seq !== search.seq) return;
+  search.box.classList.remove('busy');
+  search.count.textContent = String(found.total);
+  search.results.replaceChildren(
+    ...found.results.map((result) => {
+      const row = el('button', `pane-search-row ${result.type}`);
+      row.type = 'button';
+      const text = el('span', 'pane-search-text');
+      const lower = result.snippet.toLowerCase();
+      const index = lower.indexOf(query.toLowerCase());
+      if (index < 0) text.textContent = result.snippet;
+      else {
+        const mark = el('mark', 'search-mark', result.snippet.slice(index, index + query.length));
+        text.append(result.snippet.slice(0, index), mark, result.snippet.slice(index + query.length));
+      }
+      row.append(text);
+      if (result.at) row.append(el('span', 'pane-search-time', relativeTime(result.at)));
+      row.addEventListener('click', () => jumpToResult(pane, result, query));
+      return row;
+    }),
+  );
+  search.results.classList.toggle('hidden', !found.results.length);
+}
+
+// 찾은 지점으로 화면을 옮긴다. 거기서 위아래로 스크롤하면 앞뒤 내용이 이어서 불러와진다.
+async function jumpToResult(pane, result, query) {
+  const target = searchTarget(pane);
+  if (!target) return;
+  const page = await deck.transcriptAt({ ...target, offset: result.offset });
+  pane.chat.load(page, true, { highlight: query });
+  pane.search.results.classList.add('hidden');
+  if (pane.syncBottom) pane.syncBottom();
+}
+
+// 대화의 최신 내용으로 돌아간다.
+async function showLatest(pane) {
+  const target = searchTarget(pane);
+  if (!target) return;
+  pane.chat.load(await deck.transcriptPage(target), true);
+  if (pane.syncBottom) pane.syncBottom();
 }
 
 // ---------- 에이전트 관리 ----------
@@ -2402,6 +2555,16 @@ async function init() {
     'keydown',
     (e) => {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      // Ctrl+F: 선택한 채팅 칸의 대화 안에서 찾기
+      if (e.key.toLowerCase() === 'f' && !e.shiftKey) {
+        const pane = state.panes.get(state.focusedId);
+        if (pane && searchTarget(pane)) {
+          e.preventDefault();
+          e.stopPropagation();
+          openPaneSearch(pane);
+        }
+        return;
+      }
       let step = null;
       if (e.key === '=' || e.key === '+') step = 1;
       else if (e.key === '-' || e.key === '_') step = -1;

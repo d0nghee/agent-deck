@@ -121,6 +121,38 @@ function transcript(id) {
   return parseText(readTailText(file, 4 * 1024 * 1024), '');
 }
 
+// 검색용: 한 줄에서 화면에 보이는 글을 뽑는다. 도구는 이름과 입력만 본다(결과는 너무 크다).
+function lineTexts(line, withTools) {
+  const record = parseJson(line);
+  const at = record && record.timestamp ? Date.parse(record.timestamp) || 0 : 0;
+  const out = [];
+  for (const item of parseText(line, '')) {
+    if (item.type === 'tool') {
+      if (withTools) out.push({ type: 'tool', text: `${item.name} ${JSON.stringify(item.input)}`, at });
+    } else {
+      out.push({ type: item.type, text: item.text, at });
+    }
+  }
+  return out;
+}
+
+// 대화 중간(offset)부터 한 쪽: { items, before, more, after, moreAfter }
+function transcriptAt(id, offset) {
+  const file = findFile(id);
+  if (!file) return { items: [], before: 0, more: false, after: 0, moreAfter: false };
+  const { readPageAfter } = require('./util');
+  const page = readPageAfter(file, offset, parseText);
+  return { items: page.items, before: page.start, more: page.start > 0, after: page.after, moreAfter: page.moreAfter };
+}
+
+// 대화 전체에서 글자를 찾는다.
+function search(id, query, withTools) {
+  const file = findFile(id);
+  if (!file) return Promise.resolve({ total: 0, results: [] });
+  const { searchFile } = require('./util');
+  return searchFile(file, query, (line) => lineTexts(line, withTools));
+}
+
 // 대화 내용을 뒤에서부터 한 쪽씩: { items, before, more }
 function transcriptPage(id, before) {
   const file = findFile(id);
@@ -263,5 +295,7 @@ module.exports = {
   listAll,
   transcript,
   transcriptPage,
+  transcriptAt,
+  search,
   resume: (command, id) => `${command} resume ${id}`,
 };

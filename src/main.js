@@ -820,6 +820,29 @@ function registerIpc() {
   ipcMain.handle('history:page', (_e, { kind, id, before }) =>
     transcriptPage(history.kinds[kind], id, Number.isInteger(before) ? before : undefined),
   );
+  // 대화 중간(검색 결과의 위치)부터 한 쪽. 같은 호출로 아래쪽을 이어 읽는다.
+  ipcMain.handle('history:pageAt', (_e, { kind, id, offset }) => {
+    const empty = { items: [], before: 0, more: false, after: 0, moreAfter: false };
+    const provider = history.kinds[kind];
+    if (!provider || !provider.transcriptAt || !isResumeId(id) || !Number.isInteger(offset) || offset < 0) return empty;
+    try {
+      return provider.transcriptAt(id, offset);
+    } catch {
+      return empty;
+    }
+  });
+  // 대화 안에서 찾기. 글자 그대로 찾으며(정규식 아님) 길이를 제한한다.
+  ipcMain.handle('history:search', async (_e, { kind, id, query, tools }) => {
+    const empty = { total: 0, results: [] };
+    const provider = history.kinds[kind];
+    const text = typeof query === 'string' ? query.trim().slice(0, 200) : '';
+    if (!provider || !provider.search || !isResumeId(id) || text.length < 2) return empty;
+    try {
+      return await provider.search(id, text, Boolean(tools));
+    } catch {
+      return empty;
+    }
+  });
   ipcMain.handle('history:transcript', (_e, { kind, id }) => {
     try {
       return isResumeId(id) && history.kinds[kind] ? history.kinds[kind].transcript(id) : [];

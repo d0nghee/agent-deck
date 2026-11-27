@@ -177,6 +177,10 @@ function createChatView(handlers) {
   let sink = list;
   let earlier = { before: 0, more: false }; // 아직 불러오지 않은 앞부분
   let loadingEarlier = false;
+  // 검색 결과로 대화 중간에 들어가 있으면 아래쪽에도 아직 불러오지 않은 부분이 있다.
+  let later = { after: 0, more: false };
+  let loadingLater = false;
+  let quiet = false; // 참이면 내용을 붙여도 맨 아래로 내리지 않는다
   let loadSeq = 0; // 대화가 바뀌면 진행 중이던 불러오기를 버린다
   let workingSince = 0;
   let workingTimer = 0;
@@ -202,7 +206,7 @@ function createChatView(handlers) {
   }
 
   function scrollToEnd() {
-    if (sink !== list) return; // 앞부분을 끼워 넣는 중에는 화면을 움직이지 않는다
+    if (sink !== list || quiet) return; // 앞뒤 내용을 이어 붙이는 중에는 화면을 움직이지 않는다
     root.scrollTop = root.scrollHeight;
   }
 
@@ -261,7 +265,72 @@ function createChatView(handlers) {
     setTimeout(maybeLoadEarlier, 0);
   }
 
-  root.addEventListener('scroll', maybeLoadEarlier, { passive: true });
+  function maybeLoadLater() {
+    if (later.more && !loadingLater && root.scrollHeight - root.scrollTop - root.clientHeight < 400) loadLater();
+  }
+
+  // 대화 중간에 들어가 있을 때, 아래쪽 한 쪽을 불러와 이어 붙인다.
+  async function loadLater() {
+    if (!handlers.onLoadLater) return;
+    const seq = loadSeq;
+    loadingLater = true;
+    let page = null;
+    try {
+      page = await handlers.onLoadLater(later.after);
+    } catch {
+      page = null;
+    }
+    if (seq !== loadSeq) return;
+    loadingLater = false;
+    if (!page || !Array.isArray(page.items)) {
+      later = { after: 0, more: false };
+      return;
+    }
+    quiet = true;
+    try {
+      renderItems(page.items);
+    } finally {
+      quiet = false;
+    }
+    later = { after: page.after, more: Boolean(page.moreAfter) && page.after > later.after };
+    setTimeout(maybeLoadLater, 0);
+  }
+
+  // 찾은 글이 있는 줄을 표시하고, 글자가 한 덩어리로 있으면 그 부분을 칠한다.
+  function markHit(query) {
+    const needle = query.toLowerCase();
+    const row = [...list.children].find((node) => node.textContent.toLowerCase().includes(needle)) || list.firstElementChild;
+    if (!row) return;
+    row.classList.add('search-hit');
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) {
+      if (walker.currentNode.nodeValue.toLowerCase().includes(needle)) nodes.push(walker.currentNode);
+    }
+    for (const node of nodes.slice(0, 20)) {
+      const index = node.nodeValue.toLowerCase().indexOf(needle);
+      const range = document.createRange();
+      range.setStart(node, index);
+      range.setEnd(node, index + needle.length);
+      const mark = document.createElement('mark');
+      mark.className = 'search-mark';
+      try {
+        range.surroundContents(mark);
+      } catch {
+        // 글자가 여러 요소에 걸쳐 있으면 줄 표시만 남긴다.
+      }
+    }
+    row.scrollIntoView({ block: 'start' });
+  }
+
+  root.addEventListener(
+    'scroll',
+    () => {
+      maybeLoadEarlier();
+      maybeLoadLater();
+    },
+    { passive: true },
+  );
 
   function clearEmpty() {
     const empty = list.querySelector('.chat-empty');
@@ -541,11 +610,15 @@ function createChatView(handlers) {
     },
     // 예전 대화 내용으로 화면을 채운다. items: [{ type: 'user' | 'assistant' | 'tool', ... }]
     // page: 항목 배열, 또는 { items, before, more } — more가 참이면 위로 스크롤할 때 앞부분을 이어서 불러온다.
-    load(page, resumed = false) {
+    // options.highlight: 검색어. 주면 그 글이 있는 줄을 맨 위에 두고 표시한다(대화 중간으로 들어간 경우).
+    load(page, resumed = false, options = {}) {
       const items = Array.isArray(page) ? page : (page && page.items) || [];
+      const paged = !Array.isArray(page) && page;
       loadSeq += 1;
       loadingEarlier = false;
-      earlier = Array.isArray(page) || !page ? { before: 0, more: false } : { before: page.before, more: Boolean(page.more) };
+      loadingLater = false;
+      earlier = paged ? { before: page.before, more: Boolean(page.more) } : { before: 0, more: false };
+      later = paged && page.moreAfter ? { after: page.after, more: true } : { after: 0, more: false };
       list.replaceChildren();
       tools.clear();
       permissions.clear();
@@ -553,12 +626,37 @@ function createChatView(handlers) {
       turn = null;
       lastAssistant = '';
       setWorking(false);
-      renderItems(items);
+      quiet = Boolean(options.highlight);
+      try {
+        renderItems(items);
+      } finally {
+        quiet = false;
+      }
       showEmpty(resumed);
-      scrollToEnd();
-      setTimeout(maybeLoadEarlier, 0); // 화면이 다 차지 않았으면 바로 더 불러온다
+      if (options.highlight) {
+        root.scrollTop = 0;
+        markHit(options.highlight);
+      } else {
+        scrollToEnd();
+      }
+      // 화면이 다 차지 않았으면 바로 더 불러온다
+      setTimeout(() => {
+        maybeLoadEarlier();
+        maybeLoadLater();
+      }, 0);
     },
+    // 대화 중간을 보고 있어서 최신 내용이 화면에 없는 상태인지
+    isDetached: () => later.more,
     handle(event) {
+      // 대화 중간을 보는 동안 새로 온 내용은 그리지 않는다(순서가 어긋난다). 최신으로 돌아가면 기록에서 다시 읽는다.
+      if (later.more) {
+        if (event.type === 'delta' || event.type === 'assistant' || event.type === 'tool') return;
+        if (event.type === 'permission' && handlers.onLatest) {
+          // 허용 질문은 놓치면 안 되므로 최신 내용으로 돌아간 뒤 보여 준다.
+          Promise.resolve(handlers.onLatest()).then(() => addPermission(event));
+          return;
+        }
+      }
       if (event.type === 'phase') setPhase(event.phase);
       else if (event.type === 'delta') addDelta(event.text);
       else if (event.type === 'assistant') addAssistant(event.text);

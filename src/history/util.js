@@ -102,6 +102,150 @@ function readPage(file, before, parse) {
   }
 }
 
+// 기록 파일을 from 위치(줄 머리)부터 앞으로 한 쪽 읽는다. 대화 중간으로 들어갔을 때 아래로 이어 읽는 데 쓴다.
+// 돌려주는 값: { items, start(읽기 시작한 위치), after(다음에 넘길 위치), moreAfter(뒤에 더 있는지) }
+function readPageAfter(file, from, parse) {
+  const size = fs.statSync(file).size;
+  const start = Number.isInteger(from) && from >= 0 && from <= size ? from : size;
+  const fd = fs.openSync(file, 'r');
+  try {
+    let end = start;
+    let text = '';
+    let items = [];
+    let bytes = PAGE_BYTES;
+    while (end < size && items.length < PAGE_ITEMS && end - start < PAGE_MAX_BYTES) {
+      // 줄 끝에서 끊기도록, 줄바꿈이 나올 때까지 더 읽는다.
+      let chunk = null;
+      for (let want = bytes; ; want *= 2) {
+        const buffer = Buffer.alloc(Math.min(want, size - end));
+        const length = fs.readSync(fd, buffer, 0, buffer.length, end);
+        const data = buffer.subarray(0, length);
+        const lastNewline = data.lastIndexOf(0x0a);
+        if (end + length >= size) {
+          chunk = data;
+          break;
+        }
+        if (lastNewline >= 0) {
+          chunk = data.subarray(0, lastNewline + 1);
+          break;
+        }
+      }
+      if (!chunk.length) break;
+      text += chunk.toString('utf8');
+      end += chunk.length;
+      let lookahead = '';
+      if (end < size) {
+        const buffer = Buffer.alloc(Math.min(LOOKAHEAD_BYTES, size - end));
+        const length = fs.readSync(fd, buffer, 0, buffer.length, end);
+        const ahead = buffer.subarray(0, length).toString('utf8');
+        lookahead = ahead.slice(0, ahead.lastIndexOf('\n') + 1);
+      }
+      items = parse(text, lookahead);
+      bytes *= 2;
+    }
+    return { items, start, after: end, moreAfter: end < size };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+const SEARCH_CHUNK = 8 * 1024 * 1024;
+const SEARCH_MAX_RESULTS = 200;
+let searchSeq = 0; // 새 검색이 시작되면 진행 중이던 검색은 그만둔다
+
+function snippetOf(text, lower, query) {
+  const index = lower.indexOf(query);
+  const from = Math.max(0, index - 40);
+  const to = Math.min(text.length, index + query.length + 80);
+  return `${from > 0 ? '…' : ''}${text.slice(from, to).replace(/\s+/g, ' ')}${to < text.length ? '…' : ''}`;
+}
+
+// 기록 파일 전체에서 글자를 찾는다(대소문자 구분 없음). 파일을 조각으로 읽어 창이 멈추지 않게 한다.
+//   textsOf(line): 그 줄에서 화면에 보이는 글 [{ type, text, at }]
+// 돌려주는 값: { total, results: [{ offset(그 줄의 위치), type, snippet, at }] } — 최근 것이 앞, 최대 200개
+async function searchFile(file, query, textsOf) {
+  const seq = ++searchSeq;
+  const needle = query.toLowerCase();
+  const results = [];
+  let total = 0;
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const { size } = await handle.stat();
+    let position = 0;
+    let carry = Buffer.alloc(0);
+    let carryStart = 0;
+    while (position < size || carry.length) {
+      if (seq !== searchSeq) return { total: 0, results: [], cancelled: true };
+      let body;
+      if (position < size) {
+        const buffer = Buffer.alloc(Math.min(SEARCH_CHUNK, size - position));
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+        position += bytesRead;
+        const data = carry.length ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead);
+        const cut = position < size ? data.lastIndexOf(0x0a) + 1 : data.length;
+        body = data.subarray(0, cut);
+        const bodyStart = carryStart;
+        carry = data.subarray(cut);
+        carryStart = bodyStart + cut;
+        scan(body, bodyStart);
+      } else {
+        scan(carry, carryStart);
+        carry = Buffer.alloc(0);
+      }
+    }
+  } finally {
+    await handle.close();
+  }
+  results.reverse();
+  return { total, results };
+
+  function scan(body, bodyStart) {
+    if (!body.length) return;
+    const text = body.toString('utf8');
+    const lower = text.toLowerCase();
+    if (lower.length !== text.length) return scanLines(text, bodyStart);
+    let from = 0; // 글자 위치
+    let counted = 0; // 여기까지의 글자를 바이트로 센 값
+    let countedAt = 0;
+    for (;;) {
+      const hit = lower.indexOf(needle, from);
+      if (hit < 0) return;
+      const lineStart = text.lastIndexOf('\n', hit) + 1;
+      let lineEnd = text.indexOf('\n', hit);
+      if (lineEnd < 0) lineEnd = text.length;
+      counted += Buffer.byteLength(text.slice(countedAt, lineStart));
+      countedAt = lineStart;
+      collect(text.slice(lineStart, lineEnd), bodyStart + counted);
+      from = lineEnd + 1;
+    }
+  }
+
+  // 소문자로 바꾸면 길이가 달라지는 글자가 섞인 드문 경우: 줄 단위로 본다.
+  function scanLines(text, bodyStart) {
+    let offset = bodyStart;
+    for (const line of text.split('\n')) {
+      if (line.toLowerCase().includes(needle)) collect(line, offset);
+      offset += Buffer.byteLength(line) + 1;
+    }
+  }
+
+  function collect(line, offset) {
+    let found;
+    try {
+      found = textsOf(line);
+    } catch {
+      return;
+    }
+    for (const item of found) {
+      const lower = String(item.text || '').toLowerCase();
+      if (!lower.includes(needle)) continue;
+      total += 1;
+      results.push({ offset, type: item.type, snippet: snippetOf(item.text, lower, needle), at: item.at || 0 });
+      if (results.length > SEARCH_MAX_RESULTS) results.shift();
+    }
+  }
+}
+
 function parseJson(line) {
   if (!line || line[0] !== '{') return null;
   try {
@@ -182,6 +326,8 @@ module.exports = {
   readTailLines,
   readTailText,
   readPage,
+  readPageAfter,
+  searchFile,
   parseJson,
   toTitle,
   textOf,
