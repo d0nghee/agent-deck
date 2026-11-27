@@ -6,11 +6,13 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "pack": "electron-packager . AgentDeck --platform=win32 --arch=x64 --out=release --overwrite --no-asar --icon=assets/agent-deck.ico --ignore=^/\\.git --ignore=^/\\.hehehe --ignore=\\.DOCX$"
+    "pack": "electron-packager . AgentDeck --platform=win32 --arch=x64 --out=release --overwrite --no-asar --icon=assets/agent-deck.ico --ignore=^/\\.git --ignore=^/\\.hehehe --ignore=\\.DOCX$",
+    "dist": "node -r ./build/exclude-decoys.js node_modules/electron-builder/cli.js --win nsis --x64"
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",
-    "electron": "^41.7.1"
+    "electron": "^41.7.1",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "@highlightjs/cdn-assets": "^11.12.0",
@@ -19,5 +21,40 @@
     "@xterm/xterm": "^6.0.0",
     "dompurify": "^3.5.0",
     "marked": "^18.3.0"
+  },
+  "build": {
+    "appId": "local.agent-deck",
+    "productName": "Agent Deck",
+    "asar": false,
+    "npmRebuild": false,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "!**/*.DOCX"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/agent-deck.ico",
+      "executableName": "AgentDeck"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "AgentDeck-Setup-${version}.exe",
+      "shortcutName": "Agent Deck",
+      "createDesktopShortcut": false,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

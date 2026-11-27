@@ -19,6 +19,18 @@ npm run pack
 
 `release\AgentDeck-win32-x64\AgentDeck.exe`가 만들어집니다. 이 폴더째로 옮겨도 실행되며, 설정은 `npm start`로 띄울 때와 같은 곳(`%APPDATA%gent-deck`)을 씁니다. 코드를 고친 뒤에는 다시 묶어야 exe에 반영됩니다.
 
+### 설치 파일로 배포
+
+```
+npm run dist
+```
+
+`release\AgentDeck-Setup-<버전>.exe` 하나가 만들어집니다. 받는 사람은 이 파일만 실행하면 사용자 계정에 설치되고 시작 메뉴에 등록됩니다. 제거는 Windows의 `설치된 앱`에서 하며, 설정(`%APPDATA%\agent-deck`)은 남습니다.
+
+- 버전은 `package.json`의 `version`을 따릅니다.
+- 설치 파일에는 Agent Deck만 들어 있습니다. Claude·Codex·Antigravity CLI와 각 로그인은 설치하는 PC에 따로 있어야 합니다.
+- 코드 서명을 하지 않아, 처음 실행할 때 Windows가 "알 수 없는 게시자" 경고를 띄웁니다(`추가 정보 → 실행`).
+
 ## 기능
 
 화면은 폴더가 아니라 에이전트를 기준으로 짜여 있습니다. 폴더는 대화와 칸마다 붙는 속성이라, 칸마다 다른 폴더를 쓸 수 있고 언제든 바꿀 수 있습니다.
