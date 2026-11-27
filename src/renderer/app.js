@@ -1550,21 +1550,31 @@ function renderAgents() {
     add.title = `${agent.name} 새 대화`;
     add.addEventListener('click', (e) => {
       e.stopPropagation();
-      const pins = agentPins(agent);
-      if (!pins.length) {
-        newConversation(agent);
-        return;
+      newConversation(agent);
+    });
+    // 오른쪽 클릭: 고정한 대화(이 앱에서 고정한 것 + 데스크톱 앱에서 고정한 것).
+    add.addEventListener('contextmenu', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const items = agentPins(agent).map(pinAsItem);
+      try {
+        for (const pin of await deck.desktopPins(agent.id)) {
+          // 제목은 데스크톱 앱에서 보이는 이름을 쓴다.
+          if (!items.some((item) => item.id === pin.id)) items.push({ ...pinAsItem(pin), title: pin.title });
+        }
+      } catch {
+        // 데스크톱 앱 정보를 읽지 못하면 이 앱의 고정만 보여 준다.
       }
-      // 고정해 둔 대화가 있으면 새 대화와 함께 보여 준다.
-      showMenu(add, [
-        { label: '새 대화', onClick: () => newConversation(agent) },
-        null,
-        ...pins.map((pin) => ({
-          label: pin.title,
-          sub: baseName(pin.cwd),
-          onClick: () => openConversation(pinAsItem(pin), agent, false),
-        })),
-      ]);
+      showMenu(
+        add,
+        items.length
+          ? items.map((item) => ({
+              label: item.title,
+              sub: baseName(item.cwd),
+              onClick: () => openConversation(item, agent, false),
+            }))
+          : [{ label: '고정한 대화 없음' }],
+      );
     });
     const openCount = state.config.panes.filter((entry) => entry.agentId === agent.id).length;
     const label = el('span', 'agent-name', agent.name);

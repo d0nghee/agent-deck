@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const { execFile } = require('node:child_process');
 const pty = require('@lydell/node-pty');
 const history = require('./history');
+const desktopPins = require('./desktop-pins');
 const { updateAll } = require('./updater');
 const harness = require('./harness');
 const { probeClaudeLimits } = require('./chat/claude-usage');
@@ -527,6 +528,16 @@ function registerIpc() {
     const pane = findPane(paneId);
     pane.conversationId = isResumeId(conversationId) ? conversationId : null;
     saveConfig();
+  });
+
+  // 데스크톱 앱(Codex, Claude)에서 고정해 둔 대화. 읽기만 한다.
+  ipcMain.handle('pins:desktop', (_e, agentId) => {
+    const agent = config.agents.find((item) => item.id === agentId);
+    if (!agent || !agent.history) return [];
+    return desktopPins
+      .list(agent.history)
+      .filter((item) => isResumeId(item.id) && resumeByIdCommand(agent, item.id))
+      .map((item) => ({ kind: item.kind, id: item.id, title: String(item.title || '').slice(0, 200), cwd: String(item.cwd || '') }));
   });
 
   // 대화를 고정하거나 고정을 푼다(이미 고정돼 있으면 푼다).
