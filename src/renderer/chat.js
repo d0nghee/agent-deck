@@ -169,6 +169,9 @@ function describeTool(name, input) {
 
 // handlers: { onPermission(requestId, allow), onInterrupt(), onOpenSubagent(toolUseId)(선택) }
 // eslint-disable-next-line no-unused-vars
+// '요약해 새 대화'로 넘겨받은 첫 메시지의 머리글. app.js의 carryOver와 같은 글이어야 한다.
+const CARRY_MARK = /^\[이전 대화에서 이어가기/;
+
 function createChatView(handlers) {
   const root = chatEl('div', 'chat');
   const list = chatEl('div', 'chat-list');
@@ -354,8 +357,8 @@ function createChatView(handlers) {
 
   function renderItems(items) {
     for (const item of items) {
-      if (item.type === 'user') addUser(item.text);
-      else if (item.type === 'assistant') addAssistant(item.text);
+      if (item.type === 'user') addUser(item.text, [], item.at || 0);
+      else if (item.type === 'assistant') addAssistant(item.text, item.at || 0);
       else if (item.type === 'tool') upsertTool({ ...item, status: item.isError ? 'error' : 'done' });
       streaming = null;
     }
@@ -564,7 +567,17 @@ function createChatView(handlers) {
   }
 
   // images: [{ mediaType, data(base64) }] — 첨부한 이미지는 말풍선 위에 작게 보여 준다.
-  function addUser(text, images = []) {
+  // 말풍선에 커서를 올리면 보내거나 받은 시각이 뜬다. 오늘이 아니면 날짜도 붙인다.
+  function stamp(node, at) {
+    if (!at) return;
+    const date = new Date(at);
+    const time = date.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+    const today = date.toDateString() === new Date().toDateString();
+    node.title = today ? time : `${date.toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric' })} ${time}`;
+  }
+
+  // at: 보낸 시각. 기록에서 불러온 것은 기록의 시각을, 지금 보낸 것은 지금 시각을 쓴다.
+  function addUser(text, images = [], at = Date.now()) {
     clearEmpty();
     turn = null;
     streaming = null;
@@ -580,7 +593,11 @@ function createChatView(handlers) {
       }
       column.append(strip);
     }
-    column.append(chatEl('div', 'bubble', text));
+    // 이전 대화를 넘겨받은 첫 메시지는 기록 전체가 붙어 있어 아주 길다. 머리글 한 줄만 보여 준다.
+    const carried = CARRY_MARK.test(text);
+    const bubble = chatEl('div', `bubble ${carried ? 'carried' : ''}`, carried ? text.split('\n')[0] : text);
+    stamp(bubble, at);
+    column.append(bubble);
     row.append(column);
     sink.append(row);
     scrollToEnd();
@@ -592,10 +609,11 @@ function createChatView(handlers) {
     return body;
   }
 
-  function addAssistant(text) {
+  function addAssistant(text, at = Date.now()) {
     const stick = nearBottom();
     const body = streaming ? streaming.node : assistantNode();
     streaming = null;
+    stamp(body, at);
     fillMarkdown(body, text);
     linkPaths(body);
     lastAssistant = text;

@@ -442,6 +442,22 @@ body {
   font-weight: 600;
 }
 
+.pane-conv {
+  flex: 0 1 auto;
+  min-width: 40px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  opacity: 0.85;
+}
+
+.bubble.carried {
+  font-style: italic;
+  opacity: 0.8;
+}
+
 .pane-head .btn,
 .pane-name,
 .topbar-actions .btn {

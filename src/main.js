@@ -10,6 +10,7 @@ const desktopPins = require('./desktop-pins');
 const { updateAll } = require('./updater');
 const harness = require('./harness');
 const { probeClaudeLimits } = require('./chat/claude-usage');
+const { probeCodexLimits } = require('./chat/codex-usage');
 const { cliEnv } = require('./env');
 const { createChatManager, chatKind } = require('./chat');
 const modes = require('./modes');
@@ -832,10 +833,19 @@ function registerIpc() {
     return result;
   });
 
-  // Claude의 한도 사용률을 가장 작은 요청 한 번으로 받아 온다(값이 없거나 오래됐을 때만 화면이 부른다).
+  // 한도 사용률을 지금 값으로 받아 온다.
+  // Claude는 가장 작은 요청 한 번으로(값이 없거나 오래됐을 때만 화면이 부른다), Codex는 요청을 쓰지 않고 계정 정보로 묻는다.
   ipcMain.handle('usage:probe', async (_e, agentId) => {
     const agent = config.agents.find((a) => a.id === agentId);
-    if (!agent || agent.history !== 'claude' || !agent.command) return null;
+    if (!agent || !agent.command) return null;
+    if (agent.history === 'codex') {
+      try {
+        return await probeCodexLimits({ shell: config.shell, command: agent.command });
+      } catch {
+        return null;
+      }
+    }
+    if (agent.history !== 'claude') return null;
     try {
       return await probeClaudeLimits({
         shell: config.shell,

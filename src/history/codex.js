@@ -174,15 +174,16 @@ function parseText(text, lookahead) {
     const record = parseJson(line);
     if (!record) continue;
     const payload = record.payload || {};
+    const at = record.timestamp ? Date.parse(record.timestamp) || 0 : 0; // 보내거나 받은 시각
     if (record.type === 'event_msg') {
       if (payload.type === 'item_completed' && payload.item) {
         const text = textOf(payload.item.content).trim();
-        if (payload.item.type === 'UserMessage' && text) items.push({ type: 'user', text: cleanPrompt(text) });
-        else if (payload.item.type === 'AgentMessage' && text) items.push({ type: 'assistant', text });
+        if (payload.item.type === 'UserMessage' && text) items.push({ type: 'user', text: cleanPrompt(text), at });
+        else if (payload.item.type === 'AgentMessage' && text) items.push({ type: 'assistant', text, at });
       } else if (payload.type === 'user_message' && typeof payload.message === 'string') {
-        items.push({ type: 'user', text: cleanPrompt(payload.message) });
+        items.push({ type: 'user', text: cleanPrompt(payload.message), at });
       } else if (payload.type === 'agent_message' && typeof payload.message === 'string') {
-        items.push({ type: 'assistant', text: payload.message });
+        items.push({ type: 'assistant', text: payload.message, at });
       }
     } else if (record.type === 'response_item') {
       if (payload.type === 'function_call' || payload.type === 'custom_tool_call') {

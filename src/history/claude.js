@@ -111,21 +111,22 @@ function parseText(text, sidechain, lookahead) {
     const record = parseJson(line);
     if (!record || Boolean(record.isSidechain) !== sidechain || record.isMeta || !record.message) continue;
     const content = record.message.content;
+    const at = record.timestamp ? Date.parse(record.timestamp) || 0 : 0; // 보내거나 받은 시각
     if (record.type === 'user') {
       if (typeof content === 'string') {
-        if (content.trim() && !content.startsWith('<')) items.push({ type: 'user', text: content });
+        if (content.trim() && !content.startsWith('<')) items.push({ type: 'user', text: content, at });
         continue;
       }
       for (const block of Array.isArray(content) ? content : []) {
         if (block.type === 'text' && block.text && !block.text.startsWith('<')) {
-          items.push({ type: 'user', text: block.text });
+          items.push({ type: 'user', text: block.text, at });
         } else if (block.type === 'tool_result') {
           fillResult(block);
         }
       }
     } else if (record.type === 'assistant') {
       for (const block of Array.isArray(content) ? content : []) {
-        if (block.type === 'text' && block.text) items.push({ type: 'assistant', text: block.text });
+        if (block.type === 'text' && block.text) items.push({ type: 'assistant', text: block.text, at });
         else if (block.type === 'tool_use') {
           const tool = { type: 'tool', id: block.id, name: block.name, input: block.input || {}, output: '', isError: false };
           tools.set(block.id, tool);

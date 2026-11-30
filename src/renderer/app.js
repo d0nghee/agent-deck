@@ -262,8 +262,11 @@ function createPane(paneId) {
   handoff.title = isChat
     ? '마지막 질문과 답변(또는 드래그해 선택한 부분)을 다른 칸에 넘깁니다'
     : '터미널에서 드래그해 선택한 내용을 다른 칸에 넘깁니다 (선택이 안 되면 Shift+드래그)';
+  const convTitle = el('span', 'pane-conv');
   const resume = el('button', 'btn ghost small', '이어 열기');
   resume.title = '이 폴더의 가장 최근 대화를 이어서 엽니다';
+  const carry = el('button', 'btn ghost small hidden', '요약해 새 대화');
+  carry.title = '이 대화의 내용을 넘겨 새 대화에서 요약하고 이어갑니다 (대화가 길어져 느려졌을 때)';
   const restart = el('button', 'btn ghost small', '새로 시작');
   restart.title = '새 대화를 시작합니다';
   const subButton = el('button', 'btn ghost small hidden', '하위 에이전트');
@@ -276,9 +279,9 @@ function createPane(paneId) {
   close.title = '이 칸 닫기';
   // 칸이 좁으면 버튼 묶음이 아랫줄로 내려가고, 이름과 폴더는 항상 보인다.
   const titleBox = el('div', 'pane-title');
-  titleBox.append(name, folder, modelSelect, modeSelect, usageChip, status);
+  titleBox.append(name, convTitle, folder, modelSelect, modeSelect, usageChip, status);
   const actions = el('div', 'pane-actions');
-  actions.append(handoff, resume, restart, viewToggle, close);
+  actions.append(handoff, resume, carry, restart, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
   const subStrip = el('div', 'sub-strip hidden');
   head.append(titleBox, actions);
@@ -298,6 +301,8 @@ function createPane(paneId) {
     usageChip,
     status,
     resumeButton: resume,
+    carryButton: carry,
+    convTitle,
     chat: null, // 채팅 화면일 때
     term: null, // 터미널 화면일 때
     fit: null,
@@ -476,6 +481,7 @@ function createPane(paneId) {
   });
   restart.addEventListener('click', () => startPane(pane));
   resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
+  carry.addEventListener('click', () => carryOver(pane));
 
   viewToggle.addEventListener('click', async () => {
     if (pane.busy && !deck.confirm('응답이 진행 중입니다. 중단하고 화면을 바꿀까요?')) return;
@@ -565,7 +571,10 @@ function syncPanes() {
     pane.folder.title = `${entry.cwd}\n클릭하면 이 칸의 작업 폴더를 바꿉니다`;
     if (pane.chat) pane.chat.setAgent(agent.name, agent.color);
     const chatCapable = Boolean(chatKind(agent));
-    pane.resumeButton.classList.toggle('hidden', pane.chat ? !(agent.history || chatKind(agent) === 'agy') : !agent.resumeCommand);
+    // 채팅 칸에는 '이어 열기' 대신 '요약해 새 대화'를 둔다(긴 대화를 그대로 이어 열면 압축에 오래 걸린다).
+    pane.resumeButton.classList.toggle('hidden', Boolean(pane.chat) || !agent.resumeCommand);
+    pane.carryButton.classList.toggle('hidden', !(pane.chat && agent.history));
+    renderPaneTitle(pane);
     pane.viewToggle.classList.toggle('hidden', !chatCapable);
     renderModeSelect(pane, agent, entry);
     renderUsageChip(pane);
@@ -731,6 +740,77 @@ function settle() {
     state.pendingResume.delete(id);
     startPane(pane, { resumeId });
   }
+}
+
+// 칸 머리글의 대화 이름. 사용자가 붙인 이름이 있으면 그것을, 없으면 기록의 제목을 쓴다.
+function conversationTitle(entry) {
+  if (!entry || !entry.conversationId) return '';
+  const item = (state.history || []).find((found) => found.id === entry.conversationId);
+  return titleOf({ id: entry.conversationId, title: item ? item.title : '' }) || '';
+}
+
+function renderPaneTitle(pane) {
+  const title = conversationTitle(entryOf(pane.id));
+  pane.convTitle.textContent = title;
+  pane.convTitle.title = title;
+  pane.convTitle.classList.toggle('hidden', !title);
+}
+
+// ---------- 요약해 새 대화 ----------
+// 긴 대화를 그대로 이어 가면 응답마다 느리고 압축에도 오래 걸린다.
+// 대화에서 주고받은 글만 추려 새 대화의 첫 메시지로 넘기고, 새 대화가 그것을 요약한 뒤 이어 가게 한다.
+const CARRY_TOTAL = 60000; // 넘길 글의 최대 길이(최근 것부터 채운다)
+const CARRY_EACH = 3000; // 메시지 하나의 최대 길이
+
+function conversationDigest(items, agentName) {
+  const parts = [];
+  let total = 0;
+  for (let i = items.length - 1; i >= 0 && total < CARRY_TOTAL; i -= 1) {
+    const item = items[i];
+    if ((item.type !== 'user' && item.type !== 'assistant') || !item.text) continue;
+    let text = item.text.trim();
+    if (/^\[이전 대화에서 이어가기/.test(text)) text = text.split('\n')[0]; // 앞서 넘겨받은 기록은 다시 넘기지 않는다
+    if (text.length > CARRY_EACH) text = `${text.slice(0, CARRY_EACH - 800)}\n…(중략)…\n${text.slice(-700)}`;
+    parts.push(`${item.type === 'user' ? '나' : agentName}: ${text}`);
+    total += text.length;
+  }
+  return parts.reverse().join('\n\n');
+}
+
+async function carryOver(pane) {
+  const entry = entryOf(pane.id);
+  if (!entry || !pane.chat) return;
+  const agent = agentOf(entry.agentId);
+  if (!entry.conversationId || !agent.history) {
+    toast('넘길 대화가 아직 없습니다.');
+    return;
+  }
+  if (pane.busy) {
+    toast('응답이 끝난 뒤에 눌러 주세요.');
+    return;
+  }
+  let items = [];
+  try {
+    items = await deck.transcript({ kind: agent.history, id: entry.conversationId });
+  } catch {
+    items = [];
+  }
+  const digest = conversationDigest(items, agent.name);
+  if (!digest) {
+    toast('넘길 대화 내용을 읽지 못했습니다.');
+    return;
+  }
+  // 이미 넘겨받은 대화를 또 넘길 때 머리글이 겹치지 않게 한다.
+  const title = (conversationTitle(entry) || '이전 대화').replace(/^\[이전 대화에서 이어가기: (.*)\]$/, '$1').slice(0, 80);
+  await startPane(pane); // 같은 칸, 같은 폴더에서 새 대화
+  sendToChat(
+    pane,
+    `[이전 대화에서 이어가기: ${title}]\n\n` +
+      '아래는 방금까지 진행하던 이전 대화의 기록이야. 오래된 부분과 도구 실행 내용은 빠져 있어.\n' +
+      '목표, 정한 것, 지금까지 한 일, 남은 일을 간단히 요약해 줘. 다른 작업은 아직 하지 말고, 요약한 뒤 내 다음 요청을 기다려 줘.\n\n' +
+      `-----\n${digest}\n-----`,
+    [],
+  );
 }
 
 // options.resumeId: 그 대화를 이어 연다. options.resumeLatest: 최근 대화를 이어 연다. 없으면 새 대화.
@@ -1141,7 +1221,8 @@ function usageRing(percent) {
 function usageView(agentId, paneId) {
   const usage = (paneId && state.usage.get(paneId)) || {};
   const stored = state.agentLimits[agentId];
-  const limits = usage.limits && usage.limits.length ? usage.limits : stored ? stored.limits : [];
+  // 에이전트 전체의 최신 값을 먼저 쓴다(칸에 남은 값은 그 칸이 마지막으로 응답했을 때의 것이라 오래됐을 수 있다).
+  const limits = stored && stored.limits.length ? stored.limits : usage.limits || [];
   const contextPercent =
     usage.contextTokens && usage.contextWindow ? Math.round((usage.contextTokens / usage.contextWindow) * 100) : null;
   return { usage, limits, contextPercent, plan: usage.plan || (stored && stored.plan) || '' };
@@ -1262,7 +1343,7 @@ function showUsage(agentId, paneId, anchor, pinned = false) {
     refresh.title =
       agent.history === 'claude'
         ? 'Claude에 가장 작은 요청을 한 번 보내 최신 사용률을 받아 옵니다'
-        : 'Codex 기록에서 최신 사용률을 다시 읽습니다';
+        : 'Codex 계정의 지금 사용률을 받아 옵니다 (요청을 쓰지 않습니다)';
     refresh.addEventListener('click', async (e) => {
       e.stopPropagation();
       refresh.disabled = true;
@@ -1304,7 +1385,7 @@ function renderUsageChip(pane) {
 }
 
 // 한도 사용률을 새로 가져오는 주기.
-// Codex는 기록 파일을 읽기만 하면 되므로 자주 본다. Claude는 요청을 한 번 보내야 알 수 있어서 덜 자주 본다
+// Codex는 요청을 쓰지 않고 계정에 물을 수 있어 자주 본다. Claude는 요청을 한 번 보내야 알 수 있어서 덜 자주 본다
 // (이 앱에서 Claude와 대화하는 동안에는 응답마다 값이 따라오므로 따로 요청하지 않는다).
 const CODEX_REFRESH_MS = 5 * 60 * 1000;
 const LIMITS_STALE_MS = 30 * 60 * 1000;
@@ -1312,6 +1393,8 @@ const limitFetches = new Map(); // agentId -> 진행 중인 확인
 
 function storeAgentLimits(agentId, found) {
   if (!found || !found.limits || !found.limits.length) return;
+  const known = state.agentLimits[agentId];
+  if (known && found.at && known.at > found.at) return; // 이미 더 새 값을 알고 있다
   state.agentLimits[agentId] = { limits: found.limits, plan: found.plan || '', at: found.at || Date.now() };
   localStorage.setItem('agentLimits', JSON.stringify(state.agentLimits));
   for (const pane of state.panes.values()) renderUsageChip(pane);
@@ -1325,8 +1408,9 @@ function fetchLimits(agent, force) {
   const job = (async () => {
     try {
       if (agent.history === 'codex') {
-        const initial = await deck.initialUsage();
-        storeAgentLimits(agent.id, initial.codex);
+        // 기록 파일의 값(마지막으로 쓴 시점)을 먼저 보여 주고, 계정에 물어 지금 값으로 바꾼다.
+        storeAgentLimits(agent.id, (await deck.initialUsage()).codex);
+        storeAgentLimits(agent.id, await deck.probeUsage(agent.id));
       } else if (agent.history === 'claude') {
         const known = state.agentLimits[agent.id];
         if (!force && known && Date.now() - known.at < LIMITS_STALE_MS) return;
@@ -1481,7 +1565,8 @@ function openComposerMenu(anchor) {
     const chatCapable = Boolean(chatKind(agent));
     items.push(null);
     items.push({ label: `${paneLabel(entry.id)} — 새 대화 시작`, onClick: () => startPane(pane) });
-    if (pane.chat ? agent.history || chatKind(agent) === 'agy' : agent.resumeCommand) {
+    if (pane.chat && agent.history) items.push({ label: '요약해 새 대화로 열기', onClick: () => carryOver(pane) });
+    if (!pane.chat && agent.resumeCommand) {
       items.push({ label: '이 폴더의 최근 대화 이어 열기', onClick: () => startPane(pane, { resumeLatest: true }) });
     }
     if (chatCapable) {
@@ -1841,6 +1926,7 @@ function historyRow({ color, title, meta, open, tooltip, onClick, pin, renameId,
 }
 
 function renderAgents() {
+  for (const pane of state.panes.values()) renderPaneTitle(pane);
   if (state.renaming) return;
   const list = $('#agent-list');
   const scroll = list.scrollTop;
@@ -2844,7 +2930,7 @@ async function init() {
   // 기록을 먼저 읽어 두면, 실행 시점에 이미 있던 대화와 새로 생긴 대화를 구분할 수 있다.
   // 사용률 미리 받아 두기: Codex는 기록 파일에서 바로 읽고, Claude는 뒤에서 조용히 확인한다(화면을 막지 않는다).
   for (const agent of state.config.agents) {
-    if (agent.history === 'codex') await fetchLimits(agent, false);
+    if (agent.history === 'codex') fetchLimits(agent, false);
     else if (agent.history === 'claude' && agent.command) fetchLimits(agent, false);
   }
   renderAgents();
