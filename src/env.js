@@ -8,12 +8,18 @@
 //    잘 알려진 설치 위치가 있으면 PATH에 보태 다시 로그인하지 않아도 실행되게 한다.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const SESSION_SCOPED = [/^CLAUDECODE$/, /^CLAUDE_PID$/, /^CLAUDE_CODE_/, /^CLAUDE_AGENT_SDK_/, /^CLAUDE_PREVIEW_/];
 
 // 설치 프로그램이 정해진 위치에 두는 CLI들
 function knownBinDirs(env) {
+  if (process.platform !== 'win32') {
+    // macOS·Linux: 앱을 Finder로 띄우면 PATH가 짧다. CLI가 흔히 놓이는 곳을 보탠다.
+    const home = os.homedir();
+    return [path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin'];
+  }
   const local = env.LOCALAPPDATA;
   return local ? [path.join(local, 'agy', 'bin')] : []; // Antigravity CLI
 }

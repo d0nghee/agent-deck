@@ -6,6 +6,7 @@
 // 실행 중인 CLI의 파일은 바꿀 수 없으므로, 칸을 띄우기 전인 앱 시작 시점에 돌린다.
 
 const { execFile } = require('node:child_process');
+const shells = require('./shell');
 
 const PACKAGE_NAME = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
 
@@ -13,7 +14,7 @@ function run(shell, command, timeout) {
   return new Promise((resolve) => {
     execFile(
       shell,
-      ['-NoLogo', '-Command', command],
+      shells.commandArgs(shell, command),
       { windowsHide: true, encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 },
       (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout || ''), stderr: String(stderr || '') }),
     );

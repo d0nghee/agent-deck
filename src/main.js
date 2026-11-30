@@ -17,6 +17,7 @@ const modes = require('./modes');
 const models = require('./models');
 const fileLinks = require('./file-links');
 const appUpdate = require('./app-update');
+const shells = require('./shell');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -285,7 +286,7 @@ function loadConfig() {
     recentFolders = [...(active ? [active.cwd] : []), ...sessions.map((s) => s.cwd), ...recentFolders];
   }
   return {
-    shell: typeof raw.shell === 'string' && raw.shell ? raw.shell : 'powershell.exe',
+    shell: shells.normalizeShell(raw.shell),
     agents,
     panes,
     recentFolders: [...new Set(recentFolders)].slice(0, MAX_RECENT_FOLDERS),
@@ -375,7 +376,7 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
   if (command) {
     command = [command, ...modes.launchArgs(agent.command, pane.mode), ...models.launchArgs(agent, pane.model)].join(' ');
   }
-  const args = command ? ['-NoLogo', '-NoExit', '-Command', command] : ['-NoLogo'];
+  const args = shells.interactiveArgs(config.shell, command);
   const proc = pty.spawn(config.shell, args, {
     name: 'xterm-256color',
     cols: Math.max(20, cols || 80),
@@ -969,9 +970,12 @@ function createWindow() {
     icon: ICON_PATH,
     autoHideMenuBar: true,
     // Windows 기본 제목 표시줄을 숨기고 앱의 메뉴 줄을 창 맨 윗줄로 쓴다. 창 버튼만 그 위에 겹쳐 그린다.
+    // macOS도 같은 방식이다. 신호등 버튼은 왼쪽에 남고, 메뉴 줄은 그 오른쪽부터 시작한다(CSS가 자리를 비운다).
     ...(process.platform === 'win32'
       ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#101216', symbolColor: '#c3c9d4', height: 32 } }
-      : {}),
+      : process.platform === 'darwin'
+        ? { titleBarStyle: 'hidden', titleBarOverlay: true }
+        : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1026,6 +1030,7 @@ function registerStartMenuShortcut() {
 app.whenReady().then(() => {
   registerStartMenuShortcut();
   config = loadConfig();
+  shells.adoptLoginPath(config.shell); // macOS: Finder로 띄우면 PATH가 짧아 CLI를 못 찾는다
   saveConfig(); // 예전 형식에서 옮겨 온 내용을 바로 저장한다
   chatManager = createChatManager({
     shell: config.shell,

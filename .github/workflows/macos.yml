@@ -1,0 +1,47 @@
+# macOS용 앱을 만든다. macOS 앱은 Windows에서 만들 수 없어서 GitHub의 macOS 실행기에서 만든다.
+# - 릴리스를 올리면 자동으로 돌아 그 릴리스에 .dmg를 붙인다.
+# - 직접 실행하면(Actions 탭 → Run workflow) 만들기만 하고, 태그를 적으면 그 릴리스에 붙인다.
+name: macOS build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '.dmg를 붙일 릴리스 태그 (비우면 붙이지 않음)'
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 앱이 뜨고 셸 칸이 동작하는지 확인
+        run: node build/smoke.mjs
+      - name: .dmg 만들기 (Apple Silicon, Intel)
+        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-deck-macos
+          path: release/*.dmg
+          if-no-files-found: error
+      - name: 릴리스에 붙이기
+        if: env.TAG != ''
+        run: gh release upload "$TAG" release/*.dmg --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

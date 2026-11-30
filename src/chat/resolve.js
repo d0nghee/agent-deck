@@ -7,6 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
+const shells = require('../shell');
 
 const cache = new Map();
 
@@ -18,14 +19,10 @@ function locate(shell, name) {
     }
     execFile(
       shell,
-      ['-NoLogo', '-Command', `(Get-Command ${name} -ErrorAction Stop).Source`],
+      shells.locateArgs(shell, name),
       { windowsHide: true, encoding: 'utf8' },
       (error, stdout) => {
-        const found = String(stdout || '')
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .pop();
+        const found = shells.parseLocated(stdout);
         if (error || !found) reject(new Error(`"${name}" 명령을 찾을 수 없습니다. 설치되어 있는지 확인하세요.`));
         else resolve(found);
       },
@@ -73,12 +70,21 @@ function spawnCli(resolved, extraArgs, options) {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
   }
-  return spawn(resolved.file, args, { ...options, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  // macOS·Linux에서는 프로세스 묶음을 따로 만들어, 끝낼 때 CLI가 띄운 자식들까지 함께 끝낼 수 있게 한다.
+  return spawn(resolved.file, args, { ...options, windowsHide: true, detached: !shells.isWindows, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 // cmd.exe를 거쳐 띄운 경우 자식의 자식까지 끝내야 하므로 프로세스 트리째 종료한다.
 function killTree(child) {
   if (!child || child.exitCode !== null || !child.pid) return;
+  if (!shells.isWindows) {
+    try {
+      process.kill(-child.pid, 'SIGTERM'); // 프로세스 묶음 전체
+    } catch {
+      child.kill();
+    }
+    return;
+  }
   try {
     execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
   } catch {

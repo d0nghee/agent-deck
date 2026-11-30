@@ -838,7 +838,7 @@ body.pane-dragging * {
   border-radius: 6px;
   background: var(--panel-2);
   color: var(--text);
-  font-family: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, 'Malgun Gothic', 'Apple SD Gothic Neo', monospace;
   font-size: 11.5px;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -1027,7 +1027,7 @@ body.pane-dragging * {
 }
 
 .git-branch {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, monospace;
   font-size: 13px;
   word-break: break-all;
 }
@@ -1069,7 +1069,7 @@ body.pane-dragging * {
 }
 
 .git-code {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, monospace;
   flex: none;
   width: 22px;
   color: var(--warn);
@@ -1088,7 +1088,7 @@ body.pane-dragging * {
 }
 
 .git-hash {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, monospace;
   color: var(--accent);
   flex: none;
   white-space: nowrap;
@@ -1178,7 +1178,7 @@ body.pane-dragging * {
 }
 
 #diff-title {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, monospace;
   word-break: break-all;
 }
 
@@ -1278,7 +1278,7 @@ body.pane-dragging * {
 }
 
 .agent-row input.cmd {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, monospace;
 }
 
 .agent-row input[type='color'] {
@@ -1545,7 +1545,7 @@ body.pane-dragging * {
 }
 
 .md code {
-  font-family: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, 'Malgun Gothic', 'Apple SD Gothic Neo', monospace;
   font-size: 12.5px;
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(255, 255, 255, 0.06);
@@ -1570,7 +1570,7 @@ body.pane-dragging * {
 }
 
 .code-lang {
-  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, monospace;
   font-size: 11px;
   color: var(--muted);
   text-transform: lowercase;
@@ -1722,7 +1722,7 @@ body.pane-dragging * {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-family: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, 'Malgun Gothic', 'Apple SD Gothic Neo', monospace;
   font-size: 12px;
 }
 
@@ -1824,7 +1824,7 @@ body.pane-dragging * {
 
 .perm-detail {
   margin-top: 6px;
-  font-family: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
+  font-family: 'Cascadia Mono', Consolas, Menlo, 'Malgun Gothic', 'Apple SD Gothic Neo', monospace;
   font-size: 12px;
   word-break: break-all;
 }
@@ -2512,6 +2512,8 @@ body.pane-dragging * {
   align-items: center;
   gap: 2px;
   padding: 0 8px;
+  /* macOS는 창 버튼(신호등)이 왼쪽에 있다. 그만큼 왼쪽을 비운다(Windows에서는 0). */
+  padding-left: calc(env(titlebar-area-x, 0px) * var(--app-zoom, 1) + 8px);
   /* 창 버튼(최소화·최대화·닫기)이 겹쳐 그려지는 오른쪽 자리를 비운다. */
   padding-right: calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) * var(--app-zoom, 1) + 8px);
   /* 글자 크기(확대 배율)의 영향을 받지 않게 거꾸로 확대한다. */

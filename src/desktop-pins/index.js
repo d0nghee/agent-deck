@@ -87,6 +87,7 @@ function codex() {
 function claudeDataDirs() {
   const dirs = [];
   if (process.env.APPDATA) dirs.push(path.join(process.env.APPDATA, 'Claude'));
+  if (process.platform === 'darwin') dirs.push(path.join(os.homedir(), 'Library', 'Application Support', 'Claude'));
   const packages = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Packages') : null;
   if (packages) {
     try {

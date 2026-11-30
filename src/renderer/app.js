@@ -2220,7 +2220,7 @@ function renderAgents() {
             meta: baseName(pin.cwd) || '폴더 알 수 없음',
             open: false,
             tooltip: `${titleOf(pin)}\n${pin.cwd}`,
-            onClick: (e) => openConversation(item, agent, e.ctrlKey),
+            onClick: (e) => openConversation(item, agent, e.ctrlKey || e.metaKey),
             pin: { active: true, onToggle: () => togglePin(agent, item) },
           }),
         );
@@ -2249,7 +2249,7 @@ function renderAgents() {
             meta: [baseName(item.cwd) || '폴더 알 수 없음', item.updatedAt ? relativeTime(item.updatedAt) : ''].filter(Boolean).join(' · '),
             open: Boolean(openIn),
             tooltip: `${titleOf(item)}\n${item.cwd || '폴더 알 수 없음'}\n클릭: 이어서 열기 · Ctrl+클릭: 새 칸에서 열기`,
-            onClick: (e) => openConversation(item, agent, e.ctrlKey),
+            onClick: (e) => openConversation(item, agent, e.ctrlKey || e.metaKey),
             pin: { active: pinnedIds.has(item.id), onToggle: () => togglePin(agent, item) },
           }),
         );
@@ -2311,7 +2311,7 @@ function renderAgents() {
               meta: `${baseName(item.cwd) || '폴더 알 수 없음'} · ${relativeTime(item.updatedAt)}`,
               open: Boolean(openConversations.get(item.id)),
               tooltip: `${item.title}\n${item.cwd || '폴더 알 수 없음'}\n자동 실행된 대화 · 클릭: 이어서 열기`,
-              onClick: (e) => openConversation(item, agent, e.ctrlKey),
+              onClick: (e) => openConversation(item, agent, e.ctrlKey || e.metaKey),
             });
             row.classList.add('dim');
             group.append(row);
@@ -2952,7 +2952,8 @@ async function init() {
   window.addEventListener('keydown', (e) => {
     // Ctrl+B: 왼쪽 목록, Ctrl+Shift+G: Git 패널
     // 터미널 칸 안에서는 CLI가 이 키들을 쓰므로 건드리지 않는다.
-    if (!e.ctrlKey || e.altKey || (e.target.closest && e.target.closest('.pane-term'))) return;
+    // macOS에서는 Cmd도 같은 키로 받는다.
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.target.closest && e.target.closest('.pane-term'))) return;
     if (!e.shiftKey && e.key.toLowerCase() === 'b') {
       e.preventDefault();
       setSideOpen($('#app').classList.contains('side-closed'));
@@ -3034,7 +3035,7 @@ async function init() {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return; // macOS에서는 Cmd
       // Ctrl+F: 선택한 채팅 칸의 대화 안에서 찾기
       if (e.key.toLowerCase() === 'f' && !e.shiftKey) {
         const pane = state.panes.get(state.focusedId);

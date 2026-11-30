@@ -49,7 +49,7 @@ async function check(current, fetchImpl = fetch) {
     const latest = tag.replace(/^v/, '');
     const newer = isNewer(latest, current);
     let url = location;
-    if (newer) {
+    if (newer && process.platform === 'win32') {
       // 설치 파일 이름은 정해져 있다. 그 파일이 실제로 올라가 있으면 바로 받는 주소를 쓴다.
       const installer = `${base}/download/${tag}/AgentDeck-Setup-${latest}.exe`;
       try {
@@ -67,6 +67,7 @@ async function check(current, fetchImpl = fetch) {
 
 // 이 저장소의 릴리스에 올라간 설치 파일 주소인지
 function isInstallerUrl(url) {
+  if (process.platform !== 'win32') return false; // 다른 운영체제에서는 릴리스 페이지를 열어 직접 받는다
   return String(url || '').startsWith(`https://github.com/${feedRepo()}/releases/download/`) && /\.exe$/i.test(url);
 }
 

@@ -313,7 +313,7 @@ function createChatView(handlers) {
       e.stopPropagation();
       if (reveal) {
         if (handlers.onOpenPath) handlers.onOpenPath(link.dataset.path, true);
-      } else if (e.ctrlKey) {
+      } else if (e.ctrlKey || e.metaKey) {
         if (handlers.onOpenPath) handlers.onOpenPath(link.dataset.path, false);
       } else if (handlers.onCopyLink) {
         handlers.onCopyLink(link.dataset.tip || link.dataset.path);
@@ -326,7 +326,7 @@ function createChatView(handlers) {
       e.preventDefault();
       const href = anchor.getAttribute('href') || '';
       if (!/^https?:\/\//i.test(href)) return;
-      if (e.ctrlKey) {
+      if (e.ctrlKey || e.metaKey) {
         if (handlers.onOpenUrl) handlers.onOpenUrl(href);
       } else if (handlers.onCopyLink) {
         handlers.onCopyLink(href);
