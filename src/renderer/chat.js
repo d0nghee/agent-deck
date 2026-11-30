@@ -513,10 +513,21 @@ function createChatView(handlers) {
   }
 
   // 대기 중인 메시지. onCancel이 있으면 취소 버튼을 붙인다(아직 CLI에 넘기지 않은 것만 취소할 수 있다).
-  function addPending(id, text, images = [], onCancel = null) {
+  // onIntercept가 있으면 말풍선 아래에 '지금 보내기' 버튼을 붙인다(지금 답변을 멈추고 이 메시지를 바로 보낸다).
+  function addPending(id, text, images = [], onCancel = null, onIntercept = null) {
     const row = chatEl('div', 'msg-user pending');
     const column = chatEl('div', 'msg-user-col');
     column.append(chatEl('div', 'bubble', images.length ? `${text}  (이미지 ${images.length})` : text));
+    if (onIntercept) {
+      const now = chatEl('button', 'pending-now', '지금 보내기');
+      now.type = 'button';
+      now.title = '지금 답변을 멈추고 이 메시지를 바로 보냅니다';
+      now.addEventListener('click', () => {
+        now.disabled = true;
+        onIntercept();
+      });
+      column.append(now);
+    }
     row.append(column);
     if (onCancel) {
       const cancel = chatEl('button', 'pending-cancel', '×');

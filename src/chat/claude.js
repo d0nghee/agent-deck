@@ -178,11 +178,14 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
     });
     proc.stdin.on('error', () => {});
     proc.on('error', (error) => {
-      if (child === proc) child = null;
+      if (child !== proc) return;
+      child = null;
       finishTurn(`실행 실패: ${error.message}`);
     });
     proc.on('exit', (code) => {
-      if (child === proc) child = null;
+      // 중단한 뒤 새 프로세스로 다음 메시지를 보낸 다음에 이전 프로세스가 끝나는 경우가 있다. 그때는 새 턴을 끝내면 안 된다.
+      if (child !== proc) return;
+      child = null;
       if (disposed) return;
       if (running) finishTurn(stderrTail.trim() || `Claude Code가 종료되었습니다 (코드 ${code}).`);
     });

@@ -309,6 +309,7 @@ function createPane(paneId) {
     knownIds: null, // 실행 시점에 이미 있던 대화 ID들. 새로 생긴 대화를 알아볼 때 쓴다.
     busy: false,
     queue: [], // 응답 중에 보낸 메시지 [{ id, text, images, direct }]
+    intercept: null, // 끼어들기로 고른 메시지. 지금 답변이 멈추면 바로 보낸다
     attention: false,
     idleTimer: null,
     observer: null,
@@ -1563,12 +1564,30 @@ function sendToChat(pane, text, images) {
       : () => {
           pane.queue = pane.queue.filter((item) => item.id !== id);
         },
+    () => interceptWith(pane, id),
   );
   if (direct) deliverChat(pane, text, images);
 }
 
+// 끼어들기: 지금 답변을 멈추고 대기 중인 메시지 하나를 바로 보낸다. 멈춘 것이 확인되면(턴 종료) 보낸다.
+function interceptWith(pane, id) {
+  const index = pane.queue.findIndex((item) => item.id === id);
+  if (index < 0 || pane.intercept) return;
+  pane.intercept = pane.queue.splice(index, 1)[0];
+  deck.interruptChat(pane.id).catch((error) => toast(errorText(error)));
+}
+
 // 턴이 끝났을 때: 남은 대기 메시지를 처리한다. 다음 메시지를 보냈으면 참을 돌려준다.
 function drainQueue(pane, failed) {
+  if (pane.intercept) {
+    const now = pane.intercept;
+    pane.intercept = null;
+    // Claude Code에 미리 넘겨 둔 나머지 메시지는 멈춘 프로세스와 함께 사라졌으므로, 앱이 들고 있다가 차례대로 다시 보낸다.
+    for (const item of pane.queue) item.direct = false;
+    pane.chat.startPending(now.id);
+    deliverChat(pane, now.text, now.images);
+    return true;
+  }
   if (failed) {
     pane.queue = [];
     pane.chat.clearPending();

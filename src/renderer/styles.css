@@ -725,6 +725,28 @@ body {
   line-height: 1;
 }
 
+.pending-now {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.pending-now:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.pending-now:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .pending-cancel:hover {
   color: var(--text);
 }
