@@ -4,3 +4,4 @@ dist/
 *.DOCX
 release/
 .hehehe/
+release-*/

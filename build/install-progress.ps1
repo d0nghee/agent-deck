@@ -5,6 +5,8 @@ param(
   [string]$Dir,        # 설치 폴더
   [string]$Temp,       # 설치 파일이 압축을 푸는 임시 폴더
   [string]$Done,       # 설치가 끝나면 생기는 표시 파일
+  [string]$Ready,      # 이 창이 떴다고 설치 파일에 알리는 표시 파일
+  [string]$Skip,       # 설치 파일이 기다리다 포기했을 때 생기는 표시 파일(그러면 바로 닫는다)
   [string]$Exe,        # 설치된 실행 파일
   [int]$InstallerPid,  # 설치 파일의 프로세스
   [int]$TotalKb = 370000,
@@ -12,6 +14,8 @@ param(
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
+if ($Skip -and (Test-Path -LiteralPath $Skip)) { exit }
+if ($Ready) { Set-Content -LiteralPath $Ready -Value '1' }
 $Host.UI.RawUI.WindowTitle = 'Agent Deck 설치'
 try { [Console]::CursorVisible = $false } catch {}
 try {
@@ -123,6 +127,7 @@ $started = Get-Date
 $result = 'running'
 
 while ($true) {
+  if ($Skip -and (Test-Path -LiteralPath $Skip)) { exit }
   if (Test-Path -LiteralPath $Done) { $result = 'done'; break }
   if ($InstallerPid -gt 0 -and -not (Get-Process -Id $InstallerPid)) {
     # 설치 파일이 끝났는데 완료 표시가 없으면 잠깐 더 기다려 보고 중단으로 본다.
