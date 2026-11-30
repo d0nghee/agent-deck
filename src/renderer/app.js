@@ -1723,10 +1723,24 @@ function setPaneState(pane, patch) {
   pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? waiting : '';
 }
 
+// 알림에 넣을 답변 앞부분: 마크다운 기호와 코드 블록을 걷어 내고 몇 줄만 남긴다.
+function previewText(text) {
+  const plain = String(text || '')
+    .replace(/```[\s\S]*?```/g, ' [코드] ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^[ \t]*(#{1,6}|[-*+]|>|\d+\.)[ \t]+/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return plain.length > 220 ? `${plain.slice(0, 220)}…` : plain;
+}
+
 // 창을 보고 있지 않을 때 Windows 알림으로 알린다. 알림을 누르면 그 칸으로 간다.
 function notifyAway(pane, body) {
   if (document.hasFocus()) return;
-  const note = new Notification(paneLabel(pane.id), { body });
+  // 제목은 대화 이름(없으면 에이전트 · 폴더)으로, 어느 대화의 알림인지 바로 알 수 있게 한다.
+  const title = conversationTitle(entryOf(pane.id));
+  const note = new Notification(title ? `${agentOf(entryOf(pane.id).agentId).name} · ${title}`.slice(0, 80) : paneLabel(pane.id), { body });
   note.onclick = () => {
     window.focus();
     focusPane(pane.id);
@@ -1758,6 +1772,7 @@ window.addEventListener('focus', () => {
 //  - Claude Code: CLI에 바로 넘긴다(direct). CLI가 지금 턴 안에서 읽거나 다음 턴으로 처리한다.
 //  - 그 밖(Codex, Antigravity): 앱이 들고 있다가 지금 턴이 끝나면 순서대로 보낸다. 그 전에는 취소할 수 있다.
 function deliverChat(pane, text, images) {
+  if (!pane.busy) pane.answerBefore = pane.chat.lastAssistantText(); // 응답이 끝났을 때 새 답변인지 가리려고 기억해 둔다
   setPaneState(pane, { busy: true, attention: false });
   deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
     pane.chat.handle({ type: 'turn', state: 'idle', error: errorText(error) });
@@ -1885,12 +1900,17 @@ deck.onChatEvent(({ paneId, event }) => {
       }
       setPaneState(pane, { busy: false, attention: !document.hasFocus() });
       updatePromptHint();
-      notifyAway(pane, event.error ? `응답이 중단되었습니다: ${event.error}` : '응답이 끝났습니다.');
+      // 이번 응답에서 새로 나온 답변이 있으면 그 앞부분을 알림에 함께 보낸다.
+      const answer = pane.chat.lastAssistantText();
+      const preview = answer && answer !== pane.answerBefore ? previewText(answer) : '';
+      notifyAway(pane, event.error ? `응답이 중단되었습니다: ${event.error}` : preview || '응답이 끝났습니다.');
       refreshHistory();
       refreshSubs(pane);
     }
   } else if (event.type === 'permission') {
-    notifyAway(pane, '작업을 허용할지 묻고 있습니다.');
+    const input = event.input || {};
+    const what = [event.toolName, input.command || input.file_path || input.path || input.url || ''].filter(Boolean).join(': ');
+    notifyAway(pane, `허용할지 묻고 있습니다${what ? ` — ${what.slice(0, 160)}` : ''}`);
   } else if (event.type === 'tool' && /^(Task|Agent|spawn_agent)$/.test(event.name || '')) {
     setTimeout(() => refreshSubs(pane), 2000); // 하위 에이전트가 기록을 만들 시간을 준다
   }
