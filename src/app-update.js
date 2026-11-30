@@ -1,7 +1,10 @@
 'use strict';
 
 // 앱 자체의 새 버전 확인. 공개 저장소의 최신 릴리스를 읽어 지금 버전과 비교한다.
-// 내려받거나 실행하지는 않는다. 새 버전이 있으면 화면이 알려 주고, 사용자가 누르면 브라우저로 받는 곳을 연다.
+// 새 버전이 있으면 화면이 알려 주고, 사용자가 누르면 설치 파일을 내려받아(download) 설치한 뒤 앱을 다시 시작한다.
+// 내려받는 주소는 이 저장소의 릴리스 파일일 때만 받아들인다.
+
+const fs = require('node:fs');
 
 const DEFAULT_REPO = 'd0nghee/agent-deck';
 const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
@@ -62,4 +65,55 @@ async function check(current, fetchImpl = fetch) {
   }
 }
 
-module.exports = { check, isNewer, parseVersion };
+// 이 저장소의 릴리스에 올라간 설치 파일 주소인지
+function isInstallerUrl(url) {
+  return String(url || '').startsWith(`https://github.com/${feedRepo()}/releases/download/`) && /\.exe$/i.test(url);
+}
+
+// 설치 파일을 dest에 내려받는다. 다 받은 뒤에야 dest 이름이 되고, 크기와 실행 파일 형식이 맞지 않으면 버린다.
+// onProgress(0~100)
+async function download(url, dest, onProgress = () => {}, fetchImpl = fetch) {
+  if (!isInstallerUrl(url)) throw new Error('받을 수 없는 주소입니다.');
+  const response = await fetchImpl(url, { headers: { 'User-Agent': 'agent-deck' }, signal: AbortSignal.timeout(15 * 60 * 1000) });
+  if (!response.ok || !response.body) throw new Error(`내려받지 못했습니다 (${response.status}).`);
+  const total = Number(response.headers.get('content-length')) || 0;
+  const part = `${dest}.part`;
+  const file = fs.createWriteStream(part);
+  let received = 0;
+  let head = null;
+  let shown = -1;
+  try {
+    for await (const chunk of response.body) {
+      const bytes = Buffer.from(chunk);
+      if (!head) head = bytes.subarray(0, 2);
+      received += bytes.length;
+      if (!file.write(bytes)) await new Promise((resolve) => file.once('drain', resolve));
+      const percent = total ? Math.floor((received / total) * 100) : 0;
+      if (percent !== shown) {
+        shown = percent;
+        onProgress(percent);
+      }
+    }
+    // 파일이 완전히 닫힌 뒤에 검사하고 이름을 바꾼다(Windows에서는 열려 있는 파일을 지우거나 옮길 수 없다).
+    await new Promise((resolve, reject) => {
+      file.once('error', reject);
+      file.once('close', resolve);
+      file.end();
+    });
+    const complete = received > 1024 * 1024 && (!total || received === total);
+    if (!complete || !head || head.toString('latin1') !== 'MZ') throw new Error('내려받은 파일이 올바르지 않습니다.');
+    fs.renameSync(part, dest);
+    return dest;
+  } catch (error) {
+    if (!file.closed) {
+      await new Promise((resolve) => {
+        file.once('close', resolve);
+        file.destroy();
+      });
+    }
+    fs.rmSync(part, { force: true });
+    throw error;
+  }
+}
+
+module.exports = { check, download, isInstallerUrl, isNewer, parseVersion };

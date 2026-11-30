@@ -1121,7 +1121,7 @@ function menuItems(name, anchor) {
   return [
     // 새 버전이 있으면 받는 곳을 여는 항목이 맨 위에 생긴다.
     ...(state.appUpdate && state.appUpdate.newer
-      ? [{ label: `새 버전 ${state.appUpdate.latest} 받기`, onClick: () => deck.openAppUpdate() }, null]
+      ? [{ label: `새 버전 ${state.appUpdate.latest}로 업데이트`, onClick: installAppUpdate }, null]
       : []),
     { label: '업데이트 확인', onClick: () => checkAppUpdate(true) },
     { label: '단축키', onClick: showShortcuts },
@@ -1159,8 +1159,30 @@ async function checkAppUpdate(manual) {
   }
   if (!manual) return;
   if (!found || !found.ok) toast('업데이트를 확인하지 못했습니다.');
-  else if (found.newer) toast(`새 버전 ${found.latest}이 있습니다. 도움말 메뉴에서 받을 수 있습니다.`, 5000);
+  else if (found.newer) toast(`새 버전 ${found.latest}이 있습니다. 도움말 메뉴에서 업데이트할 수 있습니다.`, 5000);
   else toast(`최신 버전입니다 (${found.current}).`);
+}
+
+// 새 버전을 내려받아 설치하고 앱을 다시 시작한다. 진행 중인 응답은 끊기므로 먼저 묻는다.
+async function installAppUpdate() {
+  if (!state.appUpdate || !state.appUpdate.newer) return;
+  const busy = [...state.panes.values()].filter((pane) => pane.busy).length;
+  const message =
+    `Agent Deck ${state.appUpdate.latest}로 업데이트할까요?\n내려받아 설치한 뒤 앱이 다시 시작됩니다.` +
+    (busy ? `\n\n응답 중인 칸 ${busy}개는 중단됩니다.` : '');
+  if (!deck.confirm(message)) return;
+  toast('새 버전을 내려받는 중…', 0);
+  const off = deck.onAppUpdateProgress((percent) => toast(`새 버전을 내려받는 중… ${percent}%`, 0));
+  let done = null;
+  try {
+    done = await deck.installAppUpdate();
+  } catch (error) {
+    done = { ok: false, error: errorText(error) };
+  }
+  off();
+  if (done && done.installing) toast('설치를 시작합니다. 곧 다시 시작됩니다…', 0);
+  else if (done && done.opened) toast('브라우저에서 설치 파일을 받아 실행해 주세요.', 6000);
+  else toast(`업데이트하지 못했습니다.${done && done.error ? `\n${done.error}` : ''}`, 8000);
 }
 
 function setupMenubar() {

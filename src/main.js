@@ -3,7 +3,7 @@
 const { app, BrowserWindow, ipcMain, dialog, clipboard, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const pty = require('@lydell/node-pty');
 const history = require('./history');
 const desktopPins = require('./desktop-pins');
@@ -510,10 +510,32 @@ function registerIpc() {
     updateUrl = found.newer ? found.url : '';
     return { ok: found.ok, current: found.current, latest: found.latest, newer: found.newer };
   });
-  ipcMain.handle('app:openUpdate', () => {
-    if (!updateUrl) return false;
-    shell.openExternal(updateUrl);
-    return true;
+  // 새 버전을 설치한다: 설치 파일을 내려받아 화면 없이 실행하고 앱을 끝낸다. 설치가 끝나면 설치 파일이 새 버전을 다시 띄운다.
+  // 설치본이 아니거나(개발 실행) 설치 파일이 릴리스에 없으면 받는 곳을 브라우저로 연다.
+  let updating = false;
+  ipcMain.handle('app:installUpdate', async () => {
+    if (!updateUrl) return { ok: false };
+    if (!app.isPackaged || !appUpdate.isInstallerUrl(updateUrl)) {
+      shell.openExternal(updateUrl);
+      return { ok: true, opened: true };
+    }
+    if (updating) return { ok: true };
+    updating = true;
+    try {
+      const folder = path.join(app.getPath('temp'), 'agent-deck-update');
+      fs.rmSync(folder, { recursive: true, force: true });
+      fs.mkdirSync(folder, { recursive: true });
+      const installer = await appUpdate.download(updateUrl, path.join(folder, path.basename(new URL(updateUrl).pathname)), (percent) =>
+        send('appUpdate:progress', percent),
+      );
+      // /S: 화면 없이 설치, --force-run: 끝나면 앱을 다시 시작. 앱이 끝난 뒤에도 설치가 이어지도록 따로 띄운다.
+      spawn(installer, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+      setTimeout(() => app.quit(), 800);
+      return { ok: true, installing: true };
+    } catch (error) {
+      updating = false;
+      return { ok: false, error: String((error && error.message) || error) };
+    }
   });
   ipcMain.handle('app:quit', () => app.quit());
 

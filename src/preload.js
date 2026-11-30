@@ -12,7 +12,8 @@ contextBridge.exposeInMainWorld('deck', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   appInfo: () => ipcRenderer.invoke('app:info'),
   checkAppUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
-  openAppUpdate: () => ipcRenderer.invoke('app:openUpdate'),
+  installAppUpdate: () => ipcRenderer.invoke('app:installUpdate'),
+  onAppUpdateProgress: (handler) => on('appUpdate:progress', handler),
   quit: () => ipcRenderer.invoke('app:quit'),
 
   pickFolder: (startPath) => ipcRenderer.invoke('folder:pick', startPath),
