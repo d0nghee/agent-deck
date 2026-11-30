@@ -16,6 +16,7 @@ const { createChatManager, chatKind } = require('./chat');
 const modes = require('./modes');
 const models = require('./models');
 const fileLinks = require('./file-links');
+const appUpdate = require('./app-update');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -502,6 +503,18 @@ function registerIpc() {
     electron: process.versions.electron,
     settingsFolder: app.getPath('userData'),
   }));
+  // 앱의 새 버전 확인. 받는 주소는 여기서 기억해 두고, 화면에는 버전만 알려 준다.
+  let updateUrl = '';
+  ipcMain.handle('app:checkUpdate', async () => {
+    const found = await appUpdate.check(app.getVersion());
+    updateUrl = found.newer ? found.url : '';
+    return { ok: found.ok, current: found.current, latest: found.latest, newer: found.newer };
+  });
+  ipcMain.handle('app:openUpdate', () => {
+    if (!updateUrl) return false;
+    shell.openExternal(updateUrl);
+    return true;
+  });
   ipcMain.handle('app:quit', () => app.quit());
 
   ipcMain.handle('folder:pick', async (_e, startPath) => {

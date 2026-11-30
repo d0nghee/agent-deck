@@ -2540,6 +2540,18 @@ body.pane-dragging * {
   -webkit-app-region: no-drag;
 }
 
+/* 새 버전이 있으면 '도움말'에 점 */
+.menubar-item.has-update::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+
 .menubar-item:hover,
 .menubar-item.open {
   background: var(--panel-2);

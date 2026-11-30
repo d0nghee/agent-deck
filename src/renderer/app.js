@@ -74,6 +74,15 @@ async function refreshHarness(announce) {
   toast(`hehehe 하네스 새 버전 ${state.harness.latest}이 있습니다 (설치됨: ${where}).\n위쪽 메뉴의 에이전트 → hehehe 하네스에서 업데이트할 수 있습니다.`, 9000);
 }
 
+// 하네스가 어디에도 설치돼 있지 않으면 설치하는 곳을 한 번 알려 준다(처음 쓰는 사람용).
+// 새 버전 알림은 설치된 것이 있을 때만 뜨므로, 아예 없는 경우에는 이 안내가 없으면 존재를 알 수 없다.
+function hintHarnessInstall() {
+  if (!state.harness || localStorage.getItem('harnessHint') === '1') return;
+  if (Object.keys(HARNESS_SCOPES).some((scope) => state.harness.installed[scope])) return;
+  localStorage.setItem('harnessHint', '1');
+  toast('hehehe 하네스가 설치되어 있지 않습니다.\n위쪽 메뉴의 에이전트 → hehehe 하네스 설치에서 설치할 수 있습니다.', 12000);
+}
+
 async function installHarness(scope) {
   const label = HARNESS_SCOPES[scope];
   toast(`hehehe 하네스를 ${label}에 설치하고 있습니다… (1분쯤 걸릴 수 있습니다)`, 0);
@@ -1110,6 +1119,11 @@ function menuItems(name, anchor) {
     ];
   }
   return [
+    // 새 버전이 있으면 받는 곳을 여는 항목이 맨 위에 생긴다.
+    ...(state.appUpdate && state.appUpdate.newer
+      ? [{ label: `새 버전 ${state.appUpdate.latest} 받기`, onClick: () => deck.openAppUpdate() }, null]
+      : []),
+    { label: '업데이트 확인', onClick: () => checkAppUpdate(true) },
     { label: '단축키', onClick: showShortcuts },
     {
       label: '설정 폴더 열기',
@@ -1123,6 +1137,30 @@ function menuItems(name, anchor) {
       },
     },
   ];
+}
+
+// ---------- 앱 업데이트 확인 ----------
+// 새 버전이 있으면 메뉴바의 '도움말'에 점을 찍어 알린다. 직접 확인했을 때만 결과를 말로 알려 준다.
+const APP_UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
+
+async function checkAppUpdate(manual) {
+  let found = null;
+  try {
+    found = await deck.checkAppUpdate();
+  } catch {
+    found = null;
+  }
+  if (found && found.ok) state.appUpdate = found;
+  const button = document.querySelector('.menubar-item[data-menu=help]');
+  const newer = Boolean(state.appUpdate && state.appUpdate.newer);
+  if (button) {
+    button.classList.toggle('has-update', newer);
+    button.title = newer ? `새 버전 ${state.appUpdate.latest}` : '';
+  }
+  if (!manual) return;
+  if (!found || !found.ok) toast('업데이트를 확인하지 못했습니다.');
+  else if (found.newer) toast(`새 버전 ${found.latest}이 있습니다. 도움말 메뉴에서 받을 수 있습니다.`, 5000);
+  else toast(`최신 버전입니다 (${found.current}).`);
 }
 
 function setupMenubar() {
@@ -2852,6 +2890,8 @@ async function init() {
   loadModelCatalog();
 
   setupMenubar();
+  checkAppUpdate(false);
+  setInterval(() => checkAppUpdate(false), APP_UPDATE_CHECK_MS);
   $('#manage-agents').addEventListener('click', openAgentsModal);
   $('#open-folder').addEventListener('click', () => {
     const entry = entryOf(state.focusedId);
@@ -3039,9 +3079,10 @@ async function init() {
   }
   renderAgents();
   const startupUpdates = await runUpdates(false); // 칸을 띄우기 전에 CLI와 하네스의 새 버전을 설치한다
-  if (startupUpdates.skipped) refreshHarness(true); // 자동 업데이트를 하지 않았으면 새 버전이 있다는 것만 알린다
+  await refreshHarness(startupUpdates.skipped); // 자동 업데이트를 하지 않았으면 새 버전이 있다는 것만 알린다
   await refreshHistory();
   applyConfig(state.config);
+  setTimeout(hintHarnessInstall, 1500); // 시작할 때의 다른 알림에 묻히지 않게 조금 뒤에
 
   setInterval(() => {
     if (document.visibilityState === 'visible') refreshGit();
