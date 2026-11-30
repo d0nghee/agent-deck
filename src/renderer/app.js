@@ -535,6 +535,34 @@ function makeDivider(left, right) {
   return divider;
 }
 
+// 윗줄과 아랫줄의 높이 비율. 줄 사이 선을 끌어 바꾼다.
+const paneLineGrow = [1, 1];
+
+function makeLineDivider(top, bottom) {
+  const divider = el('div', 'divider line-divider');
+  divider.addEventListener('mousedown', (down) => {
+    down.preventDefault();
+    divider.classList.add('dragging');
+    const onMove = (move) => {
+      const a = top.getBoundingClientRect();
+      const b = bottom.getBoundingClientRect();
+      const ratio = Math.min(0.8, Math.max(0.2, (move.clientY - a.top) / (a.height + b.height)));
+      paneLineGrow[0] = 2 * ratio;
+      paneLineGrow[1] = 2 * (1 - ratio);
+      top.style.flex = `${paneLineGrow[0]} 1 0`;
+      bottom.style.flex = `${paneLineGrow[1]} 1 0`;
+    };
+    const onUp = () => {
+      divider.classList.remove('dragging');
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+  return divider;
+}
+
 // 설정의 칸 목록에 화면을 맞춘다: 새 칸 생성, 없어진 칸 정리, 순서와 이름 갱신.
 function syncPanes() {
   const entries = state.config.panes;
@@ -559,11 +587,22 @@ function syncPanes() {
   const row = $('#panes');
   const restores = [...state.panes.values()].filter((pane) => pane.chat).map((pane) => pane.chat.keepScroll());
   row.replaceChildren();
+  // 칸이 셋 이상이면 두 줄로 나눈다(윗줄에 절반 올림). 옆으로만 늘어나면 칸이 너무 좁아진다.
+  const perLine = entries.length >= 3 ? Math.ceil(entries.length / 2) : entries.length;
+  let line = null;
   let previous = null;
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     const pane = state.panes.get(entry.id);
-    if (previous) row.append(makeDivider(previous, pane));
-    row.append(pane.root);
+    if (index % perLine === 0) {
+      const next = el('div', 'pane-line');
+      next.style.flex = `${paneLineGrow[row.children.length ? 1 : 0]} 1 0`;
+      if (line) row.append(makeLineDivider(line, next));
+      row.append(next);
+      line = next;
+      previous = null;
+    }
+    if (previous) line.append(makeDivider(previous, pane));
+    line.append(pane.root);
     const agent = agentOf(entry.agentId);
     pane.name.textContent = agent.name;
     pane.name.style.color = agent.color;
@@ -1927,6 +1966,7 @@ function historyRow({ color, title, meta, open, tooltip, onClick, pin, renameId,
 
 function renderAgents() {
   for (const pane of state.panes.values()) renderPaneTitle(pane);
+  renderTargets(); // 대화 이름이 바뀌었을 수 있다
   if (state.renaming) return;
   const list = $('#agent-list');
   const scroll = list.scrollTop;
@@ -2247,7 +2287,11 @@ function renderTargets() {
     const selected = state.targets.has(entry.id);
     const chip = el('button', `target ${selected ? 'selected' : ''}`);
     chip.setAttribute('aria-pressed', String(selected));
-    chip.append(swatch(agentOf(entry.agentId).color), el('span', '', paneLabel(entry.id)));
+    // 대화 이름이 있으면 그것으로 보여 준다(같은 에이전트·폴더의 칸이 여럿일 때 구분하기 쉽다).
+    const title = conversationTitle(entry);
+    chip.title = title ? `${paneLabel(entry.id)}
+${title}` : paneLabel(entry.id);
+    chip.append(swatch(agentOf(entry.agentId).color), el('span', 'target-text', title || paneLabel(entry.id)));
     chip.addEventListener('click', () => {
       if (state.targets.has(entry.id)) state.targets.delete(entry.id);
       else state.targets.add(entry.id);

@@ -365,6 +365,21 @@ body {
   position: absolute;
   inset: 0;
   display: flex;
+  flex-direction: column;
+}
+
+/* 칸 한 줄. 칸이 셋 이상이면 두 줄이 된다. */
+.pane-line {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.divider.line-divider {
+  width: auto;
+  height: 5px;
+  cursor: row-resize;
 }
 
 .pane-head {
@@ -440,6 +455,13 @@ body {
 
 .pane-name {
   font-weight: 600;
+}
+
+.target-text {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pane-conv {
