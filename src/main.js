@@ -1013,6 +1013,11 @@ function registerStartMenuShortcut() {
     const link = path.join(folder, 'Agent Deck.lnk');
     const exists = fs.existsSync(link);
     if (!app.isPackaged && exists) return;
+    // 설치본이 따로 있으면 그 바로가기를 건드리지 않는다. 설치본이 아닌 exe(빌드 폴더의 것)가 바로가기를
+    // 자기 쪽으로 돌려 놓으면, 업데이트를 설치한 뒤 설치 프로그램이 이 바로가기로 앱을 다시 띄울 때 예전 exe가 뜬다.
+    const installed = path.join(process.env.LOCALAPPDATA || '', 'Programs', 'agent-deck', 'AgentDeck.exe');
+    const isInstalledCopy = path.resolve(process.execPath).toLowerCase() === path.resolve(installed).toLowerCase();
+    if (!isInstalledCopy && fs.existsSync(installed)) return;
     shell.writeShortcutLink(link, exists ? 'update' : 'create', {
       target: process.execPath,
       args: app.isPackaged ? '' : `"${app.getAppPath()}"`,
