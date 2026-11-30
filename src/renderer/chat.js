@@ -888,6 +888,8 @@ function createChatView(handlers) {
       }
     },
     lastAssistantText: () => lastAssistant,
+    // 대화 안에 남기는 한 줄 안내(오류 아님)
+    note: (text) => addNotice(text, false),
     // 마지막으로 보낸 내 메시지(대기 중인 것은 뺀다)
     lastUserText() {
       const bubbles = list.querySelectorAll('.msg-user .bubble');

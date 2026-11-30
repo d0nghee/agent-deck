@@ -754,6 +754,14 @@ function renderModelSelect(pane, agent, entry) {
 }
 
 // 모델을 바꾼다. 적용 시점은 모드와 같다(채팅 칸은 다음 메시지부터, 터미널 칸은 CLI를 다시 띄울 때).
+// 모델이나 권한(모드)을 바꾸면 대화 안에 한 줄로 남긴다. 어느 시점부터 바뀌었는지 나중에 볼 수 있다.
+function noteSelection(pane, select, what) {
+  const option = select.options[select.selectedIndex];
+  const label = option ? option.textContent.trim() : select.value;
+  const time = new Date().toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  pane.chat.note(`${what}: ${label} · ${time}`);
+}
+
 async function changeModel(pane, model) {
   const before = entryOf(pane.id);
   const previous = before ? before.model : '';
@@ -762,6 +770,7 @@ async function changeModel(pane, model) {
   if (!entry) return;
   const agent = agentOf(entry.agentId);
   renderModelSelect(pane, agent, entry);
+  if (pane.chat && entry.model !== previous) noteSelection(pane, pane.modelSelect, '모델');
   if (pane.chat || entry.model === previous) return;
   if (!deck.confirm(`"${paneLabel(pane.id)}" 칸의 CLI를 다시 시작해 모델을 적용할까요?`)) return;
   if (entry.conversationId) startPane(pane, { resumeId: entry.conversationId });
@@ -797,6 +806,7 @@ async function changeMode(pane, mode) {
   const entry = entryOf(pane.id);
   if (!entry) return;
   renderModeSelect(pane, agentOf(entry.agentId), entry);
+  if (pane.chat && entry.mode !== previous) noteSelection(pane, pane.modeSelect, '권한');
   if (pane.chat || entry.mode === previous) return;
   const agent = agentOf(entry.agentId);
   if (!deck.confirm(`"${paneLabel(pane.id)}" 칸의 CLI를 다시 시작해 모드를 적용할까요?`)) return;
