@@ -403,6 +403,41 @@ body {
   margin-left: auto;
 }
 
+/* 칸 옮기기: 끄는 칸은 흐리게, 놓을 자리는 그 칸의 왼쪽이나 오른쪽 가장자리에 선으로 */
+.pane-head {
+  cursor: grab;
+}
+
+body.pane-dragging,
+body.pane-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
+.pane.drag-source {
+  opacity: 0.45;
+}
+
+.pane.drop-before::after,
+.pane.drop-after::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--accent);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.pane.drop-before::after {
+  left: 0;
+}
+
+.pane.drop-after::after {
+  right: 0;
+}
+
 .pane.focused .pane-head {
   box-shadow: inset 0 -2px 0 var(--accent);
 }

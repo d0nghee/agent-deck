@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('deck', {
   folderExists: (dir) => ipcRenderer.invoke('folder:exists', dir),
 
   addPane: (args) => ipcRenderer.invoke('pane:add', args),
+  movePane: (args) => ipcRenderer.invoke('pane:move', args),
   removePane: (paneId) => ipcRenderer.invoke('pane:remove', paneId),
   setPaneCwd: (args) => ipcRenderer.invoke('pane:setCwd', args),
   setPaneConversation: (args) => ipcRenderer.invoke('pane:setConversation', args),

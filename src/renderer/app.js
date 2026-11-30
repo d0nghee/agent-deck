@@ -479,6 +479,7 @@ function createPane(paneId) {
       })),
     );
   });
+  enablePaneDrag(pane, head);
   restart.addEventListener('click', () => startPane(pane));
   resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
   carry.addEventListener('click', () => carryOver(pane));
@@ -533,6 +534,51 @@ function makeDivider(left, right) {
     window.addEventListener('mouseup', onUp);
   });
   return divider;
+}
+
+// 칸의 머리글을 끌어 다른 칸 위에 놓으면 자리를 옮긴다. 놓는 칸의 왼쪽 절반이면 그 앞, 오른쪽 절반이면 그 뒤.
+function enablePaneDrag(pane, head) {
+  head.addEventListener('mousedown', (down) => {
+    if (down.button !== 0 || down.target.closest('button, select, input, a')) return;
+    let dragging = false;
+    let drop = null; // { id, after }
+    const clear = () => {
+      for (const other of state.panes.values()) other.root.classList.remove('drop-before', 'drop-after', 'drag-source');
+    };
+    const onMove = (move) => {
+      if (!dragging) {
+        if (Math.hypot(move.clientX - down.clientX, move.clientY - down.clientY) < 8) return;
+        dragging = true;
+        document.body.classList.add('pane-dragging');
+      }
+      clear();
+      pane.root.classList.add('drag-source');
+      drop = null;
+      for (const [id, other] of state.panes) {
+        if (id === pane.id) continue;
+        const rect = other.root.getBoundingClientRect();
+        if (move.clientX < rect.left || move.clientX > rect.right || move.clientY < rect.top || move.clientY > rect.bottom) continue;
+        drop = { id, after: move.clientX > rect.left + rect.width / 2 };
+        other.root.classList.add(drop.after ? 'drop-after' : 'drop-before');
+      }
+    };
+    const onUp = async () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.classList.remove('pane-dragging');
+      clear();
+      if (!dragging || !drop) return;
+      const order = state.config.panes.map((p) => p.id).filter((id) => id !== pane.id);
+      const index = order.indexOf(drop.id) + (drop.after ? 1 : 0);
+      try {
+        applyConfig(await deck.movePane({ paneId: pane.id, beforeId: order[index] || null }));
+      } catch (error) {
+        toast(errorText(error));
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
 }
 
 // 윗줄과 아랫줄의 높이 비율. 줄 사이 선을 끌어 바꾼다.

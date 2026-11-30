@@ -554,6 +554,17 @@ function registerIpc() {
     return config;
   });
 
+  // 칸의 순서를 바꾼다: paneId 칸을 beforeId 칸 앞으로 옮긴다(beforeId가 없으면 맨 끝).
+  ipcMain.handle('pane:move', (_e, { paneId, beforeId }) => {
+    const pane = findPane(paneId);
+    const rest = config.panes.filter((p) => p.id !== paneId);
+    const index = rest.findIndex((p) => p.id === beforeId);
+    rest.splice(index < 0 ? rest.length : index, 0, pane);
+    config.panes = rest;
+    saveConfig();
+    return config;
+  });
+
   // 칸의 작업 폴더를 바꾼다. 실행 중인 CLI는 화면 쪽에서 새 폴더로 다시 띄운다.
   ipcMain.handle('pane:setCwd', (_e, { paneId, cwd }) => {
     const pane = findPane(paneId);
