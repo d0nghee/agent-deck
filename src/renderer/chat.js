@@ -743,10 +743,14 @@ function createChatView(handlers) {
     }
     const state = group.querySelector('.group-state');
     state.replaceChildren();
+    // 실패한 뒤 다시 해서 성공하는 경우가 많으므로, 묶음의 상태는 가장 마지막 작업의 결과로 보여 준다.
+    // 중간에 실패가 있었으면 커서를 올렸을 때 알려 준다.
+    const lastFailed = cards.length > 0 && cards[cards.length - 1].dataset.status === 'error';
     if (running) state.append(chatEl('span', 'spinner'));
-    else if (failed) state.append(icon('cross'));
+    else if (lastFailed) state.append(icon('cross'));
     else state.append(icon('check'));
-    group.dataset.status = running ? 'running' : failed ? 'error' : 'done';
+    state.title = !running && failed ? (lastFailed ? `실패 ${failed}개` : `중간에 실패 ${failed}개, 마지막은 성공`) : '';
+    group.dataset.status = running ? 'running' : lastFailed ? 'error' : 'done';
   }
 
   function addPermission(event) {
