@@ -829,6 +829,7 @@ body.pane-dragging * {
 }
 
 .link-tip {
+  white-space: pre-line;
   position: fixed;
   z-index: 60;
   max-width: min(720px, 80vw);

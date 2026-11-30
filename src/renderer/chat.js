@@ -305,21 +305,32 @@ function createChatView(handlers) {
     markExisting(pairs.slice(0, 20));
   }
 
-  // 누르면 연다. Ctrl+클릭이나 오른쪽 클릭은 폴더에서 보여 준다.
+  // 누르면 주소(파일의 실제 경로, 웹 주소)를 복사한다. Ctrl+클릭은 열고, 파일의 오른쪽 클릭은 폴더에서 보여 준다.
   function onPathClick(e, reveal) {
     const link = e.target.closest ? e.target.closest('.file-link') : null;
     if (link && root.contains(link)) {
       e.preventDefault();
       e.stopPropagation();
-      if (handlers.onOpenPath) handlers.onOpenPath(link.dataset.path, reveal || e.ctrlKey);
+      if (reveal) {
+        if (handlers.onOpenPath) handlers.onOpenPath(link.dataset.path, true);
+      } else if (e.ctrlKey) {
+        if (handlers.onOpenPath) handlers.onOpenPath(link.dataset.path, false);
+      } else if (handlers.onCopyLink) {
+        handlers.onCopyLink(link.dataset.tip || link.dataset.path);
+      }
       return;
     }
-    // 웹 주소는 브라우저로 넘기고, 창 안에서는 열리지 않게 한다.
+    // 웹 주소는 창 안에서 열리지 않게 한다. Ctrl+클릭이면 브라우저로 넘긴다.
     const anchor = e.type === 'click' && e.target.closest ? e.target.closest('a[href]') : null;
     if (anchor && root.contains(anchor)) {
       e.preventDefault();
       const href = anchor.getAttribute('href') || '';
-      if (/^https?:\/\//i.test(href) && handlers.onOpenUrl) handlers.onOpenUrl(href);
+      if (!/^https?:\/\//i.test(href)) return;
+      if (e.ctrlKey) {
+        if (handlers.onOpenUrl) handlers.onOpenUrl(href);
+      } else if (handlers.onCopyLink) {
+        handlers.onCopyLink(href);
+      }
     }
   }
   // 링크에 커서를 올리면 어디로 가는지(파일의 실제 경로, 웹 주소) 작은 말풍선으로 보여 준다.
@@ -336,7 +347,8 @@ function createChatView(handlers) {
     clearTimeout(tipTimer);
     tipTimer = setTimeout(() => {
       if (!link.isConnected) return;
-      tip.textContent = link.dataset.tip;
+      tip.textContent = `${link.dataset.tip}
+클릭: 복사 · Ctrl+클릭: 열기`;
       tip.classList.remove('hidden');
       const rect = link.getBoundingClientRect();
       const above = rect.top - tip.offsetHeight - 6;

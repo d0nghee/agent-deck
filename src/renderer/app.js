@@ -340,6 +340,10 @@ function createPane(paneId) {
       },
       onLatest: () => showLatest(pane),
       onCheckPaths: (paths) => deck.checkPaths({ paneId, paths }),
+      onCopyLink: async (text) => {
+        await deck.writeClipboard(text);
+        toast('복사했습니다.', 1200);
+      },
       onOpenUrl: async (url) => {
         const result = await deck.openLink(url);
         if (!result || !result.ok) toast('열 수 없는 주소입니다.', 2000);
