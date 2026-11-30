@@ -2253,8 +2253,9 @@ function renderAgents() {
             pin: { active: pinnedIds.has(item.id), onToggle: () => togglePin(agent, item) },
           }),
         );
-        // 이 대화가 띄운 하위 에이전트는 바로 아래에 접어 둔다.
-        const children = childrenOf(item);
+        // 이 대화가 띄운 하위 에이전트 가운데 지금 돌고 있는 것만 바로 아래에 접어 둔다.
+        // 끝난 것은 대화 안의 작업 카드를 눌러 볼 수 있다.
+        const children = childrenOf(item).filter((sub) => !sub.finished);
         if (children.length) {
           const opened = state.openSubs.has(item.id);
           const toggle = el('button', 'h-sub-toggle', `${opened ? '▾' : '▸'} 하위 에이전트 ${children.length}`);
