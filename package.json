@@ -1,6 +1,6 @@
 {
   "name": "agent-deck",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Claude Code와 Codex CLI를 한 화면에서 함께 쓰는 데스크톱 앱",
   "main": "src/main.js",
   "private": true,
