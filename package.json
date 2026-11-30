@@ -53,7 +53,7 @@
       "perMachine": false,
       "artifactName": "AgentDeck-Setup-${version}.exe",
       "shortcutName": "Agent Deck",
-      "createDesktopShortcut": false,
+      "createDesktopShortcut": "always",
       "deleteAppDataOnUninstall": false
     }
   }

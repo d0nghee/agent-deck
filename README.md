@@ -25,7 +25,7 @@ npm run pack
 npm run dist
 ```
 
-`release\AgentDeck-Setup-<버전>.exe` 하나가 만들어집니다. 받는 사람은 이 파일만 실행하면 사용자 계정에 설치되고 시작 메뉴에 등록됩니다. 제거는 Windows의 `설치된 앱`에서 하며, 설정(`%APPDATA%\agent-deck`)은 남습니다.
+`release\AgentDeck-Setup-<버전>.exe` 하나가 만들어집니다. 받는 사람은 이 파일만 실행하면 사용자 계정에 설치되고 시작 메뉴와 바탕화면에 바로가기가 생깁니다. 설치하는 동안 콘솔 창에 진행 막대와 단계가 표시되고, 끝나면 Agent Deck이 시작됩니다(`/S`로 조용히 설치하면 창이 뜨지 않습니다). 제거는 Windows의 `설치된 앱`에서 하며, 설정(`%APPDATA%\agent-deck`)은 남습니다.
 
 - 버전은 `package.json`의 `version`을 따릅니다.
 - 설치 파일에는 Agent Deck만 들어 있습니다. Claude·Codex·Antigravity CLI와 각 로그인은 설치하는 PC에 따로 있어야 합니다.
