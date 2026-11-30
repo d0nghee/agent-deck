@@ -290,7 +290,10 @@ function createPane(paneId) {
   const titleBox = el('div', 'pane-title');
   titleBox.append(name, convTitle, folder, modelSelect, modeSelect, usageChip, status);
   const actions = el('div', 'pane-actions');
-  actions.append(handoff, resume, carry, restart, viewToggle, close);
+  // 채팅 칸에는 '새로 시작'을 두지 않는다(칸이 좁아지면 줄이 밀린다). ＋ 메뉴의 '새 대화 시작'으로 한다.
+  // 터미널 칸은 CLI가 끝났을 때 다시 띄울 버튼이 필요해서 남긴다.
+  if (isChat) actions.append(handoff, resume, carry, viewToggle, close);
+  else actions.append(handoff, resume, carry, restart, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
   const subStrip = el('div', 'sub-strip hidden');
   head.append(titleBox, actions);
@@ -1251,18 +1254,20 @@ const SUB_STRIP_MAX = 5; // 줄에 바로 보여 줄 개수. 나머지는 '전�
 
 function renderSubStrip(pane) {
   const list = pane.subs;
+  // 지금 돌고 있는 것만 줄에 보여 준다. 끝난 것은 '전체' 목록과 왼쪽 대화 목록에서 볼 수 있다.
+  const running = list.filter((sub) => !sub.finished);
   pane.subStrip.replaceChildren();
-  pane.subStrip.classList.toggle('hidden', !list.length);
-  if (!list.length) return;
-  pane.subStrip.append(el('span', 'sub-strip-label', `하위 에이전트 ${list.length}`));
-  for (const sub of [...list].reverse().slice(0, SUB_STRIP_MAX)) {
+  pane.subStrip.classList.toggle('hidden', !running.length);
+  if (!running.length) return;
+  pane.subStrip.append(el('span', 'sub-strip-label', `하위 에이전트 ${running.length}`));
+  for (const sub of [...running].reverse().slice(0, SUB_STRIP_MAX)) {
     const chip = el('button', `sub-chip ${sub.finished ? '' : 'running'}`);
     chip.title = [sub.title, sub.type, sub.finished ? relativeTime(sub.updatedAt) : '진행 중'].filter(Boolean).join('\n');
     chip.append(el('span', 'sub-chip-dot'), el('span', 'sub-chip-text', sub.title));
     chip.addEventListener('click', () => openSubagent(pane, sub));
     pane.subStrip.append(chip);
   }
-  if (list.length > SUB_STRIP_MAX) {
+  if (list.length > Math.min(running.length, SUB_STRIP_MAX)) {
     pane.subButton.textContent = `전체 ${list.length}개`;
     pane.subButton.className = 'sub-chip more';
     pane.subStrip.append(pane.subButton);
