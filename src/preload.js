@@ -43,6 +43,11 @@ contextBridge.exposeInMainWorld('deck', {
   openChat: (args) => ipcRenderer.invoke('chat:open', args),
   sendChat: (args) => ipcRenderer.invoke('chat:send', args),
   interruptChat: (paneId) => ipcRenderer.invoke('chat:interrupt', paneId),
+  interceptChat: (args) => ipcRenderer.invoke('chat:intercept', args),
+  cancelQueued: (args) => ipcRenderer.invoke('chat:cancelQueued', args),
+  cancelCollab: (id) => ipcRenderer.invoke('collab:cancel', id),
+  onConfigChanged: (handler) => on('config:changed', handler),
+  showWindow: () => ipcRenderer.invoke('app:show'),
   answerPermission: (args) => ipcRenderer.invoke('chat:permission', args),
   onChatEvent: (handler) => on('chat:event', handler),
 

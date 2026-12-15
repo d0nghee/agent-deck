@@ -162,6 +162,9 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
       writeMcpConfig(),
       '--permission-prompt-tool',
       'mcp__deck__approve',
+      // 협업 도구는 Agent Deck이 직접 사용자에게 묻고 제한하므로 CLI의 허용 질문은 거치지 않는다.
+      '--allowedTools',
+      'mcp__deck__list_agents,mcp__deck__send_task',
     ];
     args.push(...getModeArgs());
     // 턴이 끝날 때마다 다음에 보낼 법한 말을 예측해 보내 달라고 한다(prompt_suggestion 메시지).
@@ -192,6 +195,7 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
   }
 
   return {
+    acceptsWhileRunning: true, // 응답 중에 보낸 메시지를 CLI가 직접 받아 처리한다
     // images: [{ mediaType, data(base64) }]
     async send(text, images = []) {
       // 응답 중에도 받는다: CLI에 바로 넘기면 CLI가 알아서 끼워 넣거나 다음 턴으로 처리한다.

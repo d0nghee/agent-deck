@@ -29,6 +29,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: 작업 전달 규칙 시험
+        run: node build/collab-test.mjs
       - name: 앱이 뜨고 셸 칸이 동작하는지 확인
         run: node build/smoke.mjs
       - name: .dmg 만들기 (Apple Silicon, Intel)

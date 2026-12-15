@@ -9,7 +9,8 @@
     "pack": "electron-packager . AgentDeck --platform=win32 --arch=x64 --out=release --overwrite --no-asar --icon=assets/agent-deck.ico --ignore=^/\\.git --ignore=^/\\.hehehe --ignore=\\.DOCX$",
     "dist": "node -r ./build/exclude-decoys.js node_modules/electron-builder/cli.js --win nsis --x64",
     "dist:mac": "electron-builder --mac dmg --publish never",
-    "smoke": "node build/smoke.mjs"
+    "smoke": "node build/smoke.mjs",
+    "test": "node build/collab-test.mjs"
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",

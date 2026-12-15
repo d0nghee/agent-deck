@@ -14,6 +14,8 @@
 //   { type: 'usage', usage }                              사용량(대화 크기, 한도 사용률, 비용 등)
 
 const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
 const { createClaudeChat } = require('./claude');
 const { createCodexChat } = require('./codex');
 const { createAgyChat } = require('./agy');
@@ -33,7 +35,12 @@ function chatKind(agent) {
 function createChatManager({ emit, shell, tempDir, nodePath }) {
   const chats = new Map(); // paneId -> 드라이버
   const pending = new Map(); // requestId -> { socket, paneId }
-  const pipePath = `\\\\.\\pipe\\agent-deck-${process.pid}`;
+  // Windows는 이름 있는 파이프, macOS·Linux는 소켓 파일을 쓴다.
+  const pipePath =
+    process.platform === 'win32'
+      ? `\\\\.\\pipe\\agent-deck-${process.pid}`
+      : path.join(os.tmpdir(), `agent-deck-${process.pid}.sock`);
+  let toolHandler = null; // 협업 도구(list_agents, send_task) 호출을 처리하는 함수
   let counter = 0;
 
   const server = net.createServer((socket) => {
@@ -53,7 +60,15 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
         return;
       }
       if (!chats.has(request.paneId)) {
-        socket.end(`${JSON.stringify({ allow: false, message: '이 대화의 칸이 닫혔습니다.' })}\n`);
+        socket.end(`${JSON.stringify({ allow: false, error: '이 대화의 칸이 닫혔습니다.', message: '이 대화의 칸이 닫혔습니다.' })}\n`);
+        return;
+      }
+      if (request.kind) {
+        // 허용 질문이 아니라 협업 도구 호출이다. 처리한 결과를 그대로 돌려준다.
+        requestId = 'tool';
+        Promise.resolve(toolHandler ? toolHandler(request) : { error: '이 기능을 쓸 수 없습니다.' })
+          .catch((error) => ({ error: String((error && error.message) || error) }))
+          .then((result) => socket.end(`${JSON.stringify(result)}\n`));
         return;
       }
       counter += 1;
@@ -76,12 +91,24 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
     socket.on('error', closed);
   });
   server.on('error', () => {});
+  if (process.platform !== 'win32') {
+    try {
+      require('node:fs').unlinkSync(pipePath); // 예전 실행이 남긴 소켓 파일
+    } catch {
+      // 없으면 그만
+    }
+  }
   server.listen(pipePath);
 
   function dropPending(paneId) {
     for (const [requestId, entry] of [...pending]) {
       if (entry.paneId !== paneId) continue;
       pending.delete(requestId);
+      if (entry.resolve) {
+        entry.resolve(false);
+        emit(paneId, { type: 'permission_closed', requestId });
+        continue;
+      }
       entry.socket.end(`${JSON.stringify({ allow: false, message: '대화가 닫혔습니다.' })}\n`);
     }
   }
@@ -118,7 +145,7 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
       });
     } else if (kind === 'codex') {
       // Codex 채팅은 허용 범위를 -c sandbox_mode로 넘긴다. 명령이 codex가 아니어도 그 목록에서 고른다.
-      chat = createCodexChat({ ...common, getMode: () => modes.normalize('codex', pane.mode), getModelArgs: () => models.launchArgs(agent, pane.model), tempDir, paneId: pane.id });
+      chat = createCodexChat({ ...common, pipePath, nodePath, getMode: () => modes.normalize('codex', pane.mode), getModelArgs: () => models.launchArgs(agent, pane.model), tempDir, paneId: pane.id });
     } else if (kind === 'agy') {
       chat = createAgyChat({
         ...common,
@@ -149,12 +176,34 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
       const entry = pending.get(requestId);
       if (!entry) return;
       pending.delete(requestId);
+      if (entry.resolve) {
+        entry.resolve(Boolean(allow));
+        return;
+      }
       const answer = allow ? { allow: true } : { allow: false, message: '사용자가 거부했습니다.' };
       entry.socket.end(`${JSON.stringify(answer)}\n`);
     },
     closeAll() {
       for (const paneId of [...chats.keys()]) close(paneId);
       server.close();
+    },
+    has: (paneId) => chats.has(paneId),
+    isDirect: (paneId) => Boolean(chats.get(paneId) && chats.get(paneId).acceptsWhileRunning),
+    setToolHandler(handler) {
+      toolHandler = handler;
+    },
+    // Agent Deck이 직접 사용자에게 묻는다(허용 카드로 보인다). 참/거짓을 돌려준다.
+    askUser(paneId, toolName, input) {
+      return new Promise((resolve) => {
+        if (!chats.has(paneId)) {
+          resolve(false);
+          return;
+        }
+        counter += 1;
+        const requestId = `r${Date.now().toString(36)}${counter}`;
+        pending.set(requestId, { paneId, resolve });
+        emit(paneId, { type: 'permission', requestId, toolName, input });
+      });
     },
   };
 }

@@ -325,8 +325,8 @@ function createPane(paneId) {
     startedAt: 0,
     knownIds: null, // 실행 시점에 이미 있던 대화 ID들. 새로 생긴 대화를 알아볼 때 쓴다.
     busy: false,
-    queue: [], // 응답 중에 보낸 메시지 [{ id, text, images, direct }]
-    intercept: null, // 끼어들기로 고른 메시지. 지금 답변이 멈추면 바로 보낸다
+    queue: [], // (대기열은 main에 있다. 예전 시험 스크립트와의 호환을 위해 빈 배열만 둔다)
+    waitingTasks: new Set(), // 다른 에이전트에게 넘기고 결과를 기다리는 작업
     attention: false,
     idleTimer: null,
     observer: null,
@@ -1747,7 +1747,8 @@ function setPaneState(pane, patch) {
   Object.assign(pane, patch);
   pane.status.className = `pane-state ${pane.busy ? 'busy' : pane.attention ? 'attention' : ''}`;
   const waiting = pane.chat ? '확인 필요' : '출력 멈춤 · 확인 필요';
-  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? waiting : '';
+  const pendingResult = pane.waitingTasks && pane.waitingTasks.size > 0;
+  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? waiting : pendingResult ? '결과 대기' : '';
 }
 
 // 알림에 넣을 답변 앞부분: 마크다운 기호와 코드 블록을 걷어 내고 몇 줄만 남긴다.
@@ -1769,6 +1770,7 @@ function notifyAway(pane, body) {
   const title = conversationTitle(entryOf(pane.id));
   const note = new Notification(title ? `${agentOf(entryOf(pane.id).agentId).name} · ${title}`.slice(0, 80) : paneLabel(pane.id), { body });
   note.onclick = () => {
+    deck.showWindow(); // 창을 닫아 숨겨 둔 상태일 수 있다
     window.focus();
     focusPane(pane.id);
   };
@@ -1794,77 +1796,51 @@ window.addEventListener('focus', () => {
   }
 });
 
-// ---------- 응답 중에 보내기 ----------
-// 응답 중인 칸에 보낸 메시지는 바로 받아 화면 아래에 흐리게 둔다.
-//  - Claude Code: CLI에 바로 넘긴다(direct). CLI가 지금 턴 안에서 읽거나 다음 턴으로 처리한다.
-//  - 그 밖(Codex, Antigravity): 앱이 들고 있다가 지금 턴이 끝나면 순서대로 보낸다. 그 전에는 취소할 수 있다.
-function deliverChat(pane, text, images) {
-  if (!pane.busy) pane.answerBefore = pane.chat.lastAssistantText(); // 응답이 끝났을 때 새 답변인지 가리려고 기억해 둔다
-  setPaneState(pane, { busy: true, attention: false });
+// ---------- 메시지 보내기 ----------
+// 보낸 메시지는 main의 대기열이 받는다. 칸이 응답 중이면 대기시키고, 말풍선은 대기열이 내는 이벤트로 그린다
+// ('user': 처리 시작, 'queued': 대기). 에이전트끼리 주고받는 메시지도 같은 길로 온다.
+function sendToChat(pane, text, images) {
   deck.sendChat({ paneId: pane.id, text, images }).catch((error) => {
-    pane.chat.handle({ type: 'turn', state: 'idle', error: errorText(error) });
-    pane.queue = [];
-    pane.chat.clearPending();
-    setPaneState(pane, { busy: false });
+    pane.chat.handle({ type: 'notice', text: `보내지 못했습니다: ${errorText(error)}` });
   });
 }
 
-function sendToChat(pane, text, images) {
-  if (!pane.busy) {
-    pane.chat.addUser(text, images);
-    deliverChat(pane, text, images);
-    return;
-  }
-  const entry = entryOf(pane.id);
-  const direct = Boolean(entry) && chatKind(agentOf(entry.agentId)) === 'claude';
-  const id = `q${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  pane.queue.push({ id, text, images, direct });
-  pane.chat.addPending(
-    id,
-    text,
-    images,
-    direct
-      ? null
-      : () => {
-          pane.queue = pane.queue.filter((item) => item.id !== id);
-        },
-    () => interceptWith(pane, id),
-  );
-  if (direct) deliverChat(pane, text, images);
-}
-
-// 끼어들기: 지금 답변을 멈추고 대기 중인 메시지 하나를 바로 보낸다. 멈춘 것이 확인되면(턴 종료) 보낸다.
-function interceptWith(pane, id) {
-  const index = pane.queue.findIndex((item) => item.id === id);
-  if (index < 0 || pane.intercept) return;
-  pane.intercept = pane.queue.splice(index, 1)[0];
-  deck.interruptChat(pane.id).catch((error) => toast(errorText(error)));
-}
-
-// 턴이 끝났을 때: 남은 대기 메시지를 처리한다. 다음 메시지를 보냈으면 참을 돌려준다.
-function drainQueue(pane, failed) {
-  if (pane.intercept) {
-    const now = pane.intercept;
-    pane.intercept = null;
-    // Claude Code에 미리 넘겨 둔 나머지 메시지는 멈춘 프로세스와 함께 사라졌으므로, 앱이 들고 있다가 차례대로 다시 보낸다.
-    for (const item of pane.queue) item.direct = false;
-    pane.chat.startPending(now.id);
-    deliverChat(pane, now.text, now.images);
+// 대기열과 협업 이벤트를 그린다. 처리했으면 참.
+function handleQueueEvent(pane, event) {
+  if (event.type === 'user') {
+    if (!pane.chat.startPending(event.id)) pane.chat.addUser(event.text, event.images || []);
     return true;
   }
-  if (failed) {
-    pane.queue = [];
-    pane.chat.clearPending();
-    return false;
+  if (event.type === 'queued') {
+    pane.chat.addPending(
+      event.id,
+      event.text,
+      event.images || [],
+      event.cancellable ? () => deck.cancelQueued({ paneId: pane.id, id: event.id }) : null,
+      () => deck.interceptChat({ paneId: pane.id, id: event.id }),
+    );
+    return true;
   }
-  // CLI에 이미 넘긴 것 중 남은 것은 지금 턴 안에서 읽힌 것이다.
-  for (const item of pane.queue.filter((queued) => queued.direct)) pane.chat.startPending(item.id);
-  pane.queue = pane.queue.filter((queued) => !queued.direct);
-  const next = pane.queue.shift();
-  if (!next) return false;
-  pane.chat.startPending(next.id);
-  deliverChat(pane, next.text, next.images);
-  return true;
+  if (event.type === 'dequeued') {
+    pane.chat.removePending(event.id);
+    return true;
+  }
+  if (event.type === 'queue_cleared') {
+    pane.chat.clearPending();
+    return true;
+  }
+  if (event.type === 'collab') {
+    pane.chat.showTask(event.task, () => deck.cancelCollab(event.task.id));
+    // 다른 에이전트의 결과를 기다리는 동안 칸 머리글에 표시한다.
+    const waiting = ['queued', 'running', 'needs_user'].includes(event.task.status);
+    if (event.task.dir === 'out') {
+      if (waiting) pane.waitingTasks.add(event.task.id);
+      else pane.waitingTasks.delete(event.task.id);
+      setPaneState(pane, {});
+    }
+    return true;
+  }
+  return false;
 }
 
 // ---------- 예상 질문 ----------
@@ -1885,6 +1861,9 @@ function updatePromptHint() {
   prompt.placeholder = suggestion ? `${suggestion}    ⇥ Tab` : defaultPlaceholder;
   prompt.classList.toggle('suggested', Boolean(suggestion));
 }
+
+// main이 칸을 더했을 때(에이전트가 새 칸에서 검수를 맡긴 경우) 화면을 맞춘다.
+deck.onConfigChanged((config) => applyConfig(config));
 
 deck.onChatEvent(({ paneId, event }) => {
   const pane = state.panes.get(paneId);
@@ -1909,21 +1888,17 @@ deck.onChatEvent(({ paneId, event }) => {
     updatePromptHint();
     return;
   }
+  if (handleQueueEvent(pane, event)) return;
   pane.chat.handle(event);
   if (event.type === 'turn') {
     if (event.state === 'running') {
       pane.suggestion = '';
-      if (event.next) {
-        // Claude Code가 받아 둔 메시지로 다음 턴을 시작했다.
-        const index = pane.queue.findIndex((item) => item.direct);
-        if (index >= 0) pane.chat.startPending(pane.queue.splice(index, 1)[0].id);
-      }
+      if (!pane.busy) pane.answerBefore = pane.chat.lastAssistantText(); // 응답이 끝났을 때 새 답변인지 가리려고 기억해 둔다
       setPaneState(pane, { busy: true, attention: false });
     } else {
-      pane.busy = false;
-      if (drainQueue(pane, Boolean(event.error))) {
+      if (event.continues) {
         refreshHistory();
-        return; // 대기하던 다음 메시지를 보냈다. 아직 끝난 게 아니다.
+        return; // 대기하던 다음 메시지를 main이 바로 보낸다. 아직 끝난 게 아니다.
       }
       setPaneState(pane, { busy: false, attention: !document.hasFocus() });
       updatePromptHint();

@@ -14,7 +14,29 @@ const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif'
 
 // getMode(): 지금 칸에 설정된 모드(샌드박스 범위). modes.js에서 검증된 값이 온다.
 // getModelArgs(): 지금 칸에 설정된 모델 인자(['-m', 모델] 또는 빈 배열). models.js에서 검증된 값이 온다.
-function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, getModelArgs = () => [], tempDir, paneId }) {
+// Agent Deck의 MCP 서버(협업 도구)를 이번 실행에만 붙이는 인자. 사용자의 Codex 설정 파일은 건드리지 않는다.
+// 값은 TOML의 작은따옴표 문자열로 적는다(역슬래시와 큰따옴표를 그대로 쓸 수 있어 명령줄에서 깨지지 않는다).
+function deckMcpArgs({ nodePath, pipePath, paneId }) {
+  const script = path.join(__dirname, 'permission-mcp.js');
+  const values = [nodePath, script, pipePath, paneId];
+  if (!nodePath || !pipePath || values.some((value) => String(value).includes("'"))) return [];
+  return [
+    '-c',
+    `mcp_servers.deck.command='${nodePath}'`,
+    '-c',
+    `mcp_servers.deck.args=['${script}']`,
+    '-c',
+    `mcp_servers.deck.env={ELECTRON_RUN_AS_NODE='1',DECK_PIPE='${pipePath}',DECK_PANE='${paneId}',DECK_TOOLS='collab'}`,
+    // exec에는 도구마다 묻는 단계가 없어서, 이 서버의 도구는 묻지 않고 쓰게 해 둔다(실제 허용은 Agent Deck이 묻는다).
+    '-c',
+    "mcp_servers.deck.default_tools_approval_mode='approve'",
+    // 작업을 넘기기 전에 사용자의 허용을 기다릴 수 있으므로 넉넉히 둔다.
+    '-c',
+    'mcp_servers.deck.tool_timeout_sec=900',
+  ];
+}
+
+function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, getModelArgs = () => [], tempDir, paneId, pipePath, nodePath }) {
   let child = null;
   let threadId = conversationId || null;
   let running = false;
@@ -138,7 +160,7 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, g
         const args = threadId ? ['exec', 'resume', threadId] : ['exec'];
         // -i는 여러 값을 받으므로 파일마다 따로 적고, 프롬프트 자리('-')와 붙지 않게 다른 옵션 앞에 둔다.
         for (const file of saveImages(images)) args.push('-i', file);
-        args.push(...getModelArgs(), '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${getMode()}`, '-');
+        args.push(...getModelArgs(), '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${getMode()}`, ...deckMcpArgs({ nodePath, pipePath, paneId }), '-');
         const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
         child = proc;
         stderrTail = '';

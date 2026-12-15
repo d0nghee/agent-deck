@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, clipboard, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, Tray, Menu, nativeImage, Notification } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { execFile, spawn } = require('node:child_process');
@@ -18,6 +18,8 @@ const models = require('./models');
 const fileLinks = require('./file-links');
 const appUpdate = require('./app-update');
 const shells = require('./shell');
+const { createDispatcher } = require('./chat/dispatch');
+const { createCollab } = require('./collab');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -56,6 +58,10 @@ const ICON_PATH = path.join(__dirname, '..', 'assets', 'agent-deck.ico');
 let win = null;
 let config = null;
 let chatManager = null;
+let dispatcher = null; // 칸마다의 메시지 대기열
+let collab = null; // 에이전트끼리 작업 주고받기
+let tray = null;
+let quitting = false; // 참이면 창을 닫을 때 숨기지 않고 정말 끝낸다
 const ptys = new Map(); // key: paneId
 
 function configPath() {
@@ -291,6 +297,7 @@ function loadConfig() {
     panes,
     recentFolders: [...new Set(recentFolders)].slice(0, MAX_RECENT_FOLDERS),
     migrations,
+    trayHintShown: Boolean(raw.trayHintShown),
     // 앱을 켤 때 CLI 새 버전을 확인해 설치할지, 마지막으로 확인한 시각
     autoUpdate: raw.autoUpdate !== false,
     lastUpdateCheck: Number(raw.lastUpdateCheck) || 0,
@@ -321,6 +328,32 @@ function send(channel, payload) {
 function rememberOwnConversation(id) {
   if (!isResumeId(id) || config.ownConversations.includes(id)) return;
   config.ownConversations = [...config.ownConversations, id].slice(-500);
+}
+
+// 칸의 채팅을 닫는다: 대기 중인 메시지를 버리고 드라이버를 내린다.
+function closeChat(paneId) {
+  if (dispatcher) dispatcher.reset(paneId);
+  if (chatManager) chatManager.close(paneId);
+}
+
+// 칸을 하나 더한다. 화면의 ＋와 협업(새 칸에서 검수)이 함께 쓴다.
+function addPane(agentId, cwd) {
+  const agent = config.agents.find((a) => a.id === agentId);
+  if (!agent) throw new Error('에이전트를 찾을 수 없습니다.');
+  if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
+  const pane = {
+    id: newId('p'),
+    agentId,
+    cwd,
+    conversationId: null,
+    view: supportsChat(agent) ? 'chat' : 'terminal',
+    mode: modes.normalize(agent.command, undefined),
+    model: '',
+  };
+  config.panes.push(pane);
+  rememberFolder(cwd);
+  saveConfig();
+  return pane;
 }
 
 function findPane(paneId) {
@@ -531,14 +564,15 @@ function registerIpc() {
       );
       // /S: 화면 없이 설치, --force-run: 끝나면 앱을 다시 시작. 앱이 끝난 뒤에도 설치가 이어지도록 따로 띄운다.
       spawn(installer, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
-      setTimeout(() => app.quit(), 800);
+      setTimeout(() => quitApp(), 800);
       return { ok: true, installing: true };
     } catch (error) {
       updating = false;
       return { ok: false, error: String((error && error.message) || error) };
     }
   });
-  ipcMain.handle('app:quit', () => app.quit());
+  ipcMain.handle('app:quit', () => quitApp());
+  ipcMain.handle('app:show', () => showWindow());
 
   ipcMain.handle('folder:pick', async (_e, startPath) => {
     const picked = await dialog.showOpenDialog(win, {
@@ -564,27 +598,13 @@ function registerIpc() {
   });
 
   ipcMain.handle('pane:add', (_e, { agentId, cwd }) => {
-    if (!config.agents.some((a) => a.id === agentId)) throw new Error('에이전트를 찾을 수 없습니다.');
-    if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
-    const agent = config.agents.find((a) => a.id === agentId);
-    const pane = {
-      id: newId('p'),
-      agentId,
-      cwd,
-      conversationId: null,
-      view: supportsChat(agent) ? 'chat' : 'terminal',
-      mode: modes.normalize(agent.command, undefined),
-      model: '',
-    };
-    config.panes.push(pane);
-    rememberFolder(cwd);
-    saveConfig();
+    const pane = addPane(agentId, cwd);
     return { config, paneId: pane.id };
   });
 
   ipcMain.handle('pane:remove', (_e, paneId) => {
     killPty(paneId);
-    chatManager.close(paneId);
+    closeChat(paneId);
     config.panes = config.panes.filter((p) => p.id !== paneId);
     saveConfig();
     return config;
@@ -606,7 +626,7 @@ function registerIpc() {
     const pane = findPane(paneId);
     if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
     killPty(paneId);
-    chatManager.close(paneId);
+    closeChat(paneId);
     pane.cwd = cwd;
     pane.conversationId = null;
     rememberFolder(cwd);
@@ -684,7 +704,7 @@ function registerIpc() {
     // 삭제된 에이전트를 쓰던 칸은 함께 닫는다.
     for (const pane of config.panes) {
       if (!ids.has(pane.agentId)) killPty(pane.id);
-      chatManager.close(pane.id); // 바뀐 명령이 다음 메시지부터 적용되도록 드라이버를 새로 만든다
+      closeChat(pane.id); // 바뀐 명령이 다음 메시지부터 적용되도록 드라이버를 새로 만든다
     }
     config.agents = agents;
     config.panes = cleanPanes(config.panes, agents);
@@ -703,7 +723,7 @@ function registerIpc() {
     const agent = config.agents.find((a) => a.id === pane.agentId);
     if (view === 'chat' && !supportsChat(agent)) throw new Error('이 에이전트는 채팅 화면을 지원하지 않습니다.');
     killPty(paneId);
-    chatManager.close(paneId);
+    closeChat(paneId);
     pane.view = view === 'chat' ? 'chat' : 'terminal';
     saveConfig();
     return config;
@@ -745,7 +765,7 @@ function registerIpc() {
     if (pane.view !== 'chat' || !supportsChat(agent)) throw new Error('채팅 화면을 쓸 수 없는 칸입니다.');
     if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
     if (resumeId && !isResumeId(resumeId)) throw new Error('대화 ID 형식이 올바르지 않습니다.');
-    chatManager.close(paneId);
+    closeChat(paneId);
     pane.conversationId = resumeId || null;
     saveConfig();
     if (!resumeId && resumeLatest) chatManager.ensure(pane, agent, { continueLatest: true });
@@ -758,9 +778,14 @@ function registerIpc() {
     const agent = config.agents.find((a) => a.id === pane.agentId);
     if (pane.view !== 'chat' || !supportsChat(agent)) throw new Error('채팅 화면을 쓸 수 없는 칸입니다.');
     if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
-    return chatManager.ensure(pane, agent).send(String(text ?? ''), cleanImages(images));
+    // 응답 중이면 대기시킨다. 말풍선은 대기열이 내는 이벤트로 그려진다.
+    return dispatcher.send(paneId, String(text ?? ''), cleanImages(images));
   });
   ipcMain.handle('chat:interrupt', (_e, paneId) => chatManager.interrupt(paneId));
+  ipcMain.handle('chat:intercept', (_e, { paneId, id }) => dispatcher.intercept(paneId, String(id)));
+  ipcMain.handle('chat:cancelQueued', (_e, { paneId, id }) => dispatcher.cancel(paneId, String(id)));
+  // 에이전트끼리 주고받는 작업을 멈춘다(id가 없으면 진행 중인 것 전부).
+  ipcMain.handle('collab:cancel', (_e, id) => collab.cancel(typeof id === 'string' ? id : ''));
   ipcMain.handle('chat:permission', (_e, { requestId, allow }) => chatManager.answer(requestId, Boolean(allow)));
 
   ipcMain.handle('pty:start', (_e, args) => startPty(args));
@@ -996,12 +1021,73 @@ function createWindow() {
   ipcMain.removeHandler('zoom:step');
   ipcMain.handle('zoom:step', (_e, step) => applyZoom(step === 0 ? 1 : config.zoom + (step > 0 ? 0.1 : -0.1)));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // 창을 닫아도 앱은 끝내지 않는다. 진행 중인 응답과 에이전트끼리의 작업이 계속 돌고, 트레이 아이콘으로 다시 연다.
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+    if (!config.trayHintShown) {
+      config.trayHintShown = true;
+      saveConfig();
+      if (Notification.isSupported()) {
+        new Notification({ title: 'Agent Deck', body: '창을 닫아도 계속 실행됩니다. 끝내려면 트레이 아이콘을 오른쪽 클릭해 종료를 누르세요.' }).show();
+      }
+    }
+  });
   win.on('closed', () => {
     win = null;
   });
 }
 
+function showWindow() {
+  // 화면이 없어졌으면(창이 숨겨지지 않고 내용만 닫힌 경우) 새로 만든다.
+  if (win && (win.isDestroyed() || win.webContents.isDestroyed())) {
+    if (!win.isDestroyed()) win.destroy();
+    win = null;
+  }
+  if (!win) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function quitApp() {
+  quitting = true;
+  app.quit();
+}
+
+function createTray() {
+  try {
+    const image = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'agent-deck.png')).resize({ width: 16, height: 16 });
+    tray = new Tray(image);
+    tray.setToolTip('Agent Deck');
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: '열기', click: showWindow },
+        { type: 'separator' },
+        { label: '종료', click: quitApp },
+      ]),
+    );
+    tray.on('click', showWindow);
+  } catch {
+    // 트레이를 만들지 못하면(일부 환경) 창을 닫을 때 그냥 끝낸다
+    quitting = true;
+  }
+}
+
 app.setAppUserModelId(APP_ID);
+
+// 창을 닫아도 앱이 남아 있으므로, 바로가기를 다시 누르면 새로 띄우지 않고 숨겨 둔 창을 보인다.
+// (--user-data-dir을 따로 준 실행은 설정이 다르므로 별개의 앱으로 친다.)
+const firstInstance = app.requestSingleInstanceLock();
+if (!firstInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+}
 
 // 시작 메뉴에 이 앱의 바로가기를 등록한다(설치 프로그램이 하는 일과 같다).
 // Windows는 앱 ID가 같은 시작 메뉴 바로가기가 있어야 작업 표시줄 고정과 알림을 제대로 처리한다.
@@ -1033,6 +1119,7 @@ function registerStartMenuShortcut() {
 }
 
 app.whenReady().then(() => {
+  if (!firstInstance) return; // 이미 떠 있는 앱이 창을 보인다
   registerStartMenuShortcut();
   config = loadConfig();
   shells.adoptLoginPath(config.shell); // macOS: Finder로 띄우면 PATH가 짧아 CLI를 못 찾는다
@@ -1041,6 +1128,24 @@ app.whenReady().then(() => {
     shell: config.shell,
     tempDir: path.join(app.getPath('userData'), 'mcp'),
     nodePath: process.execPath,
+    emit: (paneId, event) => dispatcher.onEvent(paneId, event),
+  });
+  dispatcher = createDispatcher({
+    isDirectKind: (paneId) => chatManager.isDirect(paneId),
+    interrupt: (paneId) => chatManager.interrupt(paneId),
+    deliver: async (paneId, text, images) => {
+      const pane = findPane(paneId);
+      const agent = config.agents.find((a) => a.id === pane.agentId);
+      if (pane.view !== 'chat' || !supportsChat(agent)) throw new Error('채팅 화면을 쓸 수 없는 칸입니다.');
+      if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
+      return chatManager.ensure(pane, agent).send(text, images);
+    },
+    hooks: {
+      onStart: (...args) => collab.hooks.onStart(...args),
+      onEnd: (...args) => collab.hooks.onEnd(...args),
+      onDropped: (...args) => collab.hooks.onDropped(...args),
+      onEvent: (...args) => collab.hooks.onEvent(...args),
+    },
     emit: (paneId, event) => {
       if (event.type === 'session') {
         // 새 대화의 ID가 정해지면 기록해 둔다(다음 실행 때 이어 열기 위해).
@@ -1058,12 +1163,43 @@ app.whenReady().then(() => {
       send('chat:event', { paneId, event });
     },
   });
+  collab = createCollab({
+    dispatcher,
+    getConfig: () => config,
+    emit: (paneId, event) => send('chat:event', { paneId, event }),
+    askUser: (paneId, toolName, input) => chatManager.askUser(paneId, toolName, input),
+    interrupt: (paneId) => chatManager.interrupt(paneId),
+    isChatPane: (pane) => pane.view === 'chat' && supportsChat(config.agents.find((a) => a.id === pane.agentId)),
+    hasChat: (paneId) => chatManager.has(paneId),
+    resultDir: path.join(app.getPath('userData'), 'collab'),
+    // 새 칸을 열고 화면에 알린다. 화면이 그 칸의 채팅을 열 때까지 부른 쪽이 기다린다.
+    openPane: (agentId, cwd) => {
+      try {
+        const pane = addPane(agentId, cwd);
+        send('config:changed', config);
+        return pane.id;
+      } catch {
+        return null;
+      }
+    },
+  });
+  chatManager.setToolHandler((request) => collab.handleTool(request));
   registerIpc();
   createWindow();
+  createTray();
 });
 
-app.on('window-all-closed', () => {
+// 끝낼 때: 띄워 둔 CLI를 모두 정리한다.
+app.on('before-quit', () => {
+  quitting = true;
   for (const paneId of [...ptys.keys()]) killPty(paneId);
   if (chatManager) chatManager.closeAll();
-  app.quit();
+  if (tray) tray.destroy();
+});
+app.on('window-all-closed', () => {
+  if (quitting) app.quit();
+});
+// macOS: 독 아이콘을 누르면 숨겨 둔 창을 다시 보인다.
+app.on('activate', () => {
+  if (app.isReady() && chatManager) showWindow();
 });

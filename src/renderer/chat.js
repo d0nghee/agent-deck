@@ -153,6 +153,9 @@ function describeTool(name, input) {
         detail: data.description || data.task_name || '',
         body: clip(data.prompt || data.message, 2000),
       };
+    case 'send_task':
+      // 다른 에이전트에게 작업을 넘겨도 되는지 Agent Deck이 묻는다.
+      return { icon: 'agent', title: `${data.to || '다른 에이전트'}에 작업 넘기기`, detail: data['주의'] || '', body: clip(String(data.instruction || ''), 3000) };
     case 'TodoWrite':
     case 'todo_list':
     case 'update_plan':
@@ -170,7 +173,8 @@ function describeTool(name, input) {
 // handlers: { onPermission(requestId, allow), onInterrupt(), onOpenSubagent(toolUseId)(선택) }
 // eslint-disable-next-line no-unused-vars
 // '요약해 새 대화'로 넘겨받은 첫 메시지의 머리글. app.js의 carryOver와 같은 글이어야 한다.
-const CARRY_MARK = /^\[이전 대화에서 이어가기/;
+// Agent Deck이 넣은 작업 요청과 결과도 같은 방식으로 머리글만 보여 준다(누르면 펼친다).
+const CARRY_MARK = /^\[(이전 대화에서 이어가기|Agent Deck 작업 (요청|결과))/;
 
 function createChatView(handlers) {
   const root = chatEl('div', 'chat');
@@ -571,6 +575,59 @@ function createChatView(handlers) {
   function startPending(id) {
     const pending = removePending(id);
     if (pending) addUser(pending.text, pending.images);
+    return Boolean(pending);
+  }
+
+  // ---- 에이전트끼리 주고받는 작업 카드 ----
+  // 한 줄짜리 카드: 방향, 상대, 작업 이름, 상태. 자세한 것은 커서를 올리면 보인다.
+  const taskCards = new Map(); // `${id}:${dir}` -> { card, state, stop }
+  const TASK_STATES = {
+    queued: '대기',
+    running: '작업 중',
+    needs_user: '확인 필요',
+    returned: '',
+    failed: '실패',
+    cancelled: '중단됨',
+  };
+  function showTask(task, onStop) {
+    const key = `${task.id}:${task.dir}`;
+    let entry = taskCards.get(key);
+    if (!entry) {
+      clearEmpty();
+      const card = chatEl('div', 'task-card');
+      const state = chatEl('span', 'task-state');
+      const stop = chatEl('button', 'task-stop', '중단');
+      stop.type = 'button';
+      stop.addEventListener('click', () => {
+        stop.disabled = true;
+        onStop();
+      });
+      card.append(
+        chatEl('span', 'task-dir', task.dir === 'out' ? '→' : '←'),
+        chatEl('span', 'task-peer', task.peer),
+        chatEl('span', 'task-title', `#${task.n} ${task.title}`),
+        state,
+        stop,
+      );
+      const stick = nearBottom();
+      sink.append(card);
+      turn = null;
+      if (stick) scrollToEnd();
+      entry = { card, state, stop };
+      taskCards.set(key, entry);
+    }
+    const active = task.status === 'queued' || task.status === 'running' || task.status === 'needs_user';
+    entry.card.dataset.status = task.status;
+    entry.card.dataset.verdict = task.verdict || '';
+    entry.state.textContent = task.status === 'returned' ? task.verdict : TASK_STATES[task.status] || '';
+    entry.stop.classList.toggle('hidden', !active);
+    entry.card.title = [
+      task.dir === 'out' ? `${task.peer}에 넘긴 작업` : `${task.peer}가 맡긴 작업`,
+      task.title,
+      task.file ? `결과 파일: ${task.file}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   function clearPending() {
@@ -608,6 +665,16 @@ function createChatView(handlers) {
     // 이전 대화를 넘겨받은 첫 메시지는 기록 전체가 붙어 있어 아주 길다. 머리글 한 줄만 보여 준다.
     const carried = CARRY_MARK.test(text);
     const bubble = chatEl('div', `bubble ${carried ? 'carried' : ''}`, carried ? text.split('\n')[0] : text);
+    if (carried) {
+      // 누르면 전체 내용을 펼치고 접는다.
+      let open = false;
+      bubble.addEventListener('click', () => {
+        if (window.getSelection && String(window.getSelection())) return;
+        open = !open;
+        bubble.textContent = open ? text : text.split('\n')[0];
+        bubble.classList.toggle('open', open);
+      });
+    }
     stamp(bubble, at);
     column.append(bubble);
     row.append(column);
@@ -832,6 +899,7 @@ function createChatView(handlers) {
     addUser,
     addPending,
     startPending,
+    showTask,
     removePending,
     clearPending,
     // 에이전트 이름과 색. 아바타와 강조 색에 쓴다.
@@ -849,6 +917,7 @@ function createChatView(handlers) {
       const paged = !Array.isArray(page) && page;
       loadSeq += 1;
       clearPending();
+      taskCards.clear();
       loadingEarlier = false;
       loadingLater = false;
       earlier = paged ? { before: page.before, more: Boolean(page.more) } : { before: 0, more: false };
