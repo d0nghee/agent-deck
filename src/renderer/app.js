@@ -1448,6 +1448,14 @@ function showUsageAll(anchor) {
     } else {
       section.append(el('div', 'usage-note', limitFetches.has(agent.id) ? '확인하는 중…' : '정보 없음'));
     }
+    // 계정 목록과 계정 추가(칸의 사용량 카드와 같은 것)
+    if (!agent.home) {
+      const box = el('div', 'usage-accounts');
+      section.append(box);
+      renderAccounts(box, agent, () => {
+        if (!pop.classList.contains('hidden') && anchor.classList.contains('open')) showUsageAll(anchor);
+      });
+    }
     pop.append(section);
   }
   if (!agents.length) pop.append(el('div', 'usage-note', '사용량을 볼 수 있는 에이전트가 없습니다.'));
