@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('deck', {
   togglePin: (pin) => ipcRenderer.invoke('pins:toggle', pin),
   desktopPins: (agentId) => ipcRenderer.invoke('pins:desktop', agentId),
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
+  addAccount: (baseId) => ipcRenderer.invoke('agents:addAccount', baseId),
 
   setPaneView: (args) => ipcRenderer.invoke('pane:setView', args),
   setPaneMode: (args) => ipcRenderer.invoke('pane:setMode', args),
@@ -68,7 +69,7 @@ contextBridge.exposeInMainWorld('deck', {
   pickImages: () => ipcRenderer.invoke('file:pickImages'),
   pickPaths: (args) => ipcRenderer.invoke('file:pickPaths', args),
   probeUsage: (agentId) => ipcRenderer.invoke('usage:probe', agentId),
-  initialUsage: () => ipcRenderer.invoke('usage:initial'),
+  initialUsage: (agentId) => ipcRenderer.invoke('usage:initial', agentId),
 
   subagents: (args) => ipcRenderer.invoke('history:subagents', args),
   subTranscript: (args) => ipcRenderer.invoke('history:subTranscript', args),

@@ -2,6 +2,7 @@
 
 // Claude Code: ~/.claude/projects/<폴더 경로의 영숫자 외 문자를 '-'로 바꾼 이름>/<대화 ID>.jsonl
 
+const accounts = require('../accounts');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -45,46 +46,55 @@ function readSession(file, stat) {
 }
 
 // 모든 폴더의 대화를 최근 순으로 limit개까지 돌려준다.
+// 계정마다(기본 계정과 추가 계정) 대화를 limit개까지 읽어 합친다. 항목의 home은 어느 계정 것인지(기본이면 빈 문자열).
 function listAll(limit) {
-  const root = path.join(os.homedir(), '.claude', 'projects');
-  const files = [];
-  let projects;
-  try {
-    projects = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());
-  } catch {
-    return [];
-  }
-  for (const project of projects) {
-    let names;
+  const items = [];
+  for (const { home, dir } of accounts.dirs('claude')) {
+    const root = path.join(dir, 'projects');
+    const files = [];
+    let projects;
     try {
-      names = fs.readdirSync(path.join(root, project.name));
+      projects = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());
     } catch {
       continue;
     }
-    for (const name of names) {
-      if (ID_FILE.test(name)) files.push(path.join(root, project.name, name));
+    for (const project of projects) {
+      let names;
+      try {
+        names = fs.readdirSync(path.join(root, project.name));
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (ID_FILE.test(name)) files.push(path.join(root, project.name, name));
+      }
     }
-  }
-  const items = [];
-  for (const file of newestFirst(files, limit * 4)) {
-    const info = cached(file, (stat) => readSession(file, stat));
-    if (info) items.push({ id: path.basename(file, '.jsonl'), ...info });
-    if (items.length >= limit) break;
+    let count = 0;
+    for (const file of newestFirst(files, limit * 4)) {
+      const info = cached(file, (stat) => readSession(file, stat));
+      if (info) {
+        items.push({ id: path.basename(file, '.jsonl'), ...info, home });
+        count += 1;
+      }
+      if (count >= limit) break;
+    }
   }
   return items;
 }
 
 function findFile(id) {
-  const root = path.join(os.homedir(), '.claude', 'projects');
-  let projects;
-  try {
-    projects = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());
-  } catch {
-    return null;
-  }
-  for (const project of projects) {
-    const file = path.join(root, project.name, `${id}.jsonl`);
-    if (fs.existsSync(file)) return file;
+  for (const { dir } of accounts.dirs('claude')) {
+    const root = path.join(dir, 'projects');
+    let projects;
+    try {
+      projects = fs.readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    } catch {
+      continue;
+    }
+    for (const project of projects) {
+      const file = path.join(root, project.name, `${id}.jsonl`);
+      if (fs.existsSync(file)) return file;
+    }
   }
   return null;
 }

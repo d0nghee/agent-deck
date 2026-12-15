@@ -11,7 +11,7 @@ const { cliEnv } = require('../env');
 const { limitsFromEvent } = require('./claude-usage');
 
 // getModeArgs(): 지금 칸에 설정된 모드를 명령줄 인자로 바꾼 것(예: ['--permission-mode', 'plan'])
-function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, pipePath, tempDir, nodePath, getModeArgs }) {
+function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, pipePath, tempDir, nodePath, getModeArgs, extraEnv = {} }) {
   let child = null;
   let sessionId = conversationId || null;
   let running = false;
@@ -171,7 +171,7 @@ function createClaudeChat({ shell, command, cwd, conversationId, emit, paneId, p
     args.push('--prompt-suggestions', 'true');
     if (sessionId) args.push('--resume', sessionId);
     // 예측은 이 환경 변수까지 켜야 실제로 만들어진다(옵션만으로는 오지 않는다).
-    const proc = spawnCli(resolved, args, { cwd, env: { ...cliEnv(), CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true' } });
+    const proc = spawnCli(resolved, args, { cwd, env: { ...cliEnv(), ...extraEnv, CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: 'true' } });
     child = proc;
     stderrTail = '';
     readJsonLines(proc.stdout, onRecord);

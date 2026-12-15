@@ -36,7 +36,7 @@ function deckMcpArgs({ nodePath, pipePath, paneId }) {
   ];
 }
 
-function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, getModelArgs = () => [], tempDir, paneId, pipePath, nodePath }) {
+function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, getModelArgs = () => [], tempDir, paneId, pipePath, nodePath, extraEnv = {} }) {
   let child = null;
   let threadId = conversationId || null;
   let running = false;
@@ -161,7 +161,7 @@ function createCodexChat({ shell, command, cwd, conversationId, emit, getMode, g
         // -i는 여러 값을 받으므로 파일마다 따로 적고, 프롬프트 자리('-')와 붙지 않게 다른 옵션 앞에 둔다.
         for (const file of saveImages(images)) args.push('-i', file);
         args.push(...getModelArgs(), '--json', '--skip-git-repo-check', '-c', `sandbox_mode=${getMode()}`, ...deckMcpArgs({ nodePath, pipePath, paneId }), '-');
-        const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
+        const proc = spawnCli(resolved, args, { cwd, env: { ...cliEnv(), ...extraEnv } });
         child = proc;
         stderrTail = '';
         readJsonLines(proc.stdout, onRecord);

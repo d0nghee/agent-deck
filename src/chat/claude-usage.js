@@ -20,12 +20,12 @@ function limitsFromEvent(info) {
 }
 
 // { limits, at } 또는 null. cwd는 이 요청만을 위한 폴더(대화 목록에 섞이지 않게).
-async function probeClaudeLimits({ shell, command, cwd, removeSession }) {
+async function probeClaudeLimits({ shell, command, cwd, removeSession, extraEnv = {} }) {
   const resolved = await resolveCommand(shell, command);
   fs.mkdirSync(cwd, { recursive: true });
   return new Promise((resolve) => {
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', 'haiku', '--max-turns', '1'];
-    const proc = spawnCli(resolved, args, { cwd, env: cliEnv() });
+    const proc = spawnCli(resolved, args, { cwd, env: { ...cliEnv(), ...extraEnv } });
     let limits = null;
     let sessionId = null;
     let done = false;

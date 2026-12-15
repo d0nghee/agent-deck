@@ -18,6 +18,7 @@ const models = require('./models');
 const fileLinks = require('./file-links');
 const appUpdate = require('./app-update');
 const shells = require('./shell');
+const accounts = require('./accounts');
 const { createDispatcher } = require('./chat/dispatch');
 const { createCollab } = require('./collab');
 
@@ -125,7 +126,7 @@ function isDirectory(dir) {
   }
 }
 
-function cleanAgents(list) {
+function cleanAgents(list, homes) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
   const result = [];
@@ -153,6 +154,8 @@ function cleanAgents(list) {
       history: historyKind,
       resumeCommand,
       updatePackage,
+      // 추가 계정이면 그 계정의 설정 폴더. 화면이 보낸 값은 쓰지 않고, 저장돼 있던 값만 이어받는다(homes).
+      home: homes && typeof homes[id] === 'string' ? homes[id] : '',
     });
   }
   return result;
@@ -240,7 +243,9 @@ function loadConfig() {
   } catch {
     raw = {};
   }
-  let agents = cleanAgents(raw.agents);
+  // 저장돼 있던 계정 폴더는 그대로 이어받는다.
+  const savedHomes = Object.fromEntries((Array.isArray(raw.agents) ? raw.agents : []).filter((a) => a && a.id).map((a) => [a.id, a.home]));
+  let agents = cleanAgents(raw.agents, savedHomes);
   if (!agents.length) {
     agents = DEFAULT_AGENTS.map((agent) => ({
       ...agent,
@@ -415,7 +420,7 @@ function startPty({ paneId, cols, rows, resumeId, resumeLatest }) {
     cols: Math.max(20, cols || 80),
     rows: Math.max(5, rows || 24),
     cwd: pane.cwd,
-    env: cliEnv(),
+    env: { ...cliEnv(), ...accounts.envFor(agent) },
   });
   const entry = { proc };
   ptys.set(paneId, entry);
@@ -697,8 +702,36 @@ function registerIpc() {
     return config;
   });
 
+  // 계정 추가: 같은 CLI를 다른 계정으로 쓰는 에이전트를 하나 만든다. 설정 폴더는 앱의 설정 폴더 아래에 둔다.
+  // 로그인은 사용자가 그 에이전트의 터미널 칸에서 직접 한다.
+  ipcMain.handle('agents:addAccount', (_e, baseId) => {
+    const base = config.agents.find((agent) => agent.id === baseId);
+    if (!base || (base.history !== 'claude' && base.history !== 'codex')) throw new Error('계정을 추가할 수 없는 에이전트입니다.');
+    const id = newId('a');
+    const home = path.join(app.getPath('userData'), 'accounts', id);
+    fs.mkdirSync(home, { recursive: true });
+    // 기본 계정의 설정 파일(로그인 정보가 아닌 것)을 가져와, 새 계정에서도 같은 설정으로 시작하게 한다.
+    // 로그인 정보, 대화 기록, 플러그인·스킬 폴더는 가져오지 않는다.
+    const from = accounts.dirOf(base.history, '');
+    for (const name of base.history === 'codex' ? ['config.toml', 'AGENTS.md'] : ['settings.json', 'CLAUDE.md']) {
+      try {
+        fs.copyFileSync(path.join(from, name), path.join(home, name), fs.constants.COPYFILE_EXCL);
+      } catch {
+        // 없는 파일은 건너뛴다
+      }
+    }
+    const root = base.name.replace(/\s*\d+$/, '');
+    let n = 2;
+    while (config.agents.some((agent) => agent.name === `${root} ${n}`)) n += 1;
+    const agent = { ...base, id, name: `${root} ${n}`, home };
+    config.agents.push(agent);
+    accounts.sync(config.agents);
+    saveConfig();
+    return { config, agentId: id };
+  });
+
   ipcMain.handle('agents:save', (_e, list) => {
-    const agents = cleanAgents(list);
+    const agents = cleanAgents(list, Object.fromEntries(config.agents.map((agent) => [agent.id, agent.home || ''])));
     if (!agents.length) throw new Error('에이전트가 하나 이상 있어야 합니다.');
     const ids = new Set(agents.map((a) => a.id));
     // 삭제된 에이전트를 쓰던 칸은 함께 닫는다.
@@ -707,6 +740,7 @@ function registerIpc() {
       closeChat(pane.id); // 바뀐 명령이 다음 메시지부터 적용되도록 드라이버를 새로 만든다
     }
     config.agents = agents;
+    accounts.sync(agents);
     config.panes = cleanPanes(config.panes, agents);
     config.pins = cleanPins(config.pins, agents);
     for (const paneId of [...ptys.keys()]) {
@@ -894,10 +928,11 @@ function registerIpc() {
   });
 
   // 앱을 켰을 때 바로 보여 줄 한도 사용률. 지금은 Codex만 기록 파일에서 읽을 수 있다.
-  ipcMain.handle('usage:initial', () => {
+  ipcMain.handle('usage:initial', (_e, agentId) => {
     const result = {};
+    const agent = config.agents.find((a) => a.id === agentId);
     try {
-      const codex = history.kinds.codex.latestLimits();
+      const codex = history.kinds.codex.latestLimits((agent && agent.home) || '');
       if (codex) result.codex = codex;
     } catch {
       // 읽지 못하면 비워 둔다
@@ -912,7 +947,7 @@ function registerIpc() {
     if (!agent || !agent.command) return null;
     if (agent.history === 'codex') {
       try {
-        return await probeCodexLimits({ shell: config.shell, command: agent.command });
+        return await probeCodexLimits({ shell: config.shell, command: agent.command, extraEnv: accounts.envFor(agent) });
       } catch {
         return null;
       }
@@ -924,6 +959,7 @@ function registerIpc() {
         command: agent.command,
         cwd: path.join(app.getPath('userData'), 'usage-probe'),
         removeSession: (id) => history.kinds.claude.remove(id),
+        extraEnv: accounts.envFor(agent),
       });
     } catch {
       return null;
@@ -1122,6 +1158,7 @@ app.whenReady().then(() => {
   if (!firstInstance) return; // 이미 떠 있는 앱이 창을 보인다
   registerStartMenuShortcut();
   config = loadConfig();
+  accounts.sync(config.agents);
   shells.adoptLoginPath(config.shell); // macOS: Finder로 띄우면 PATH가 짧아 CLI를 못 찾는다
   saveConfig(); // 예전 형식에서 옮겨 온 내용을 바로 저장한다
   chatManager = createChatManager({

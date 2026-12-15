@@ -134,6 +134,11 @@ function errorText(error) {
     .replace(/^Error:\s*/, '');
 }
 
+// 그 대화가 그 에이전트의 것인지: 기록 종류와 계정(설정 폴더)이 모두 같아야 한다.
+function ownedBy(item, agent) {
+  return Boolean(agent) && item.kind === agent.history && (item.home || '') === (agent.home || '');
+}
+
 function samePath(a, b) {
   const clean = (p) =>
     String(p ?? '')
@@ -934,7 +939,8 @@ async function startPane(pane, options = {}) {
   if (pane.chat && options.resumeLatest && !continueLatest) {
     // 채팅 화면에서는 기록 목록에서 이 폴더의 가장 최근 대화를 찾아 연다.
     const kind = agentOf(entry.agentId).history;
-    const latest = (state.history || []).find((item) => item.kind === kind && samePath(item.cwd, entry.cwd));
+    const owner = agentOf(entry.agentId);
+    const latest = (state.history || []).find((item) => ownedBy(item, owner) && samePath(item.cwd, entry.cwd));
     if (!latest) {
       toast('이 폴더에서 이어 열 대화를 찾지 못했습니다.');
       return;
@@ -1573,7 +1579,7 @@ function fetchLimits(agent, force) {
     try {
       if (agent.history === 'codex') {
         // 기록 파일의 값(마지막으로 쓴 시점)을 먼저 보여 주고, 계정에 물어 지금 값으로 바꾼다.
-        storeAgentLimits(agent.id, (await deck.initialUsage()).codex);
+        storeAgentLimits(agent.id, (await deck.initialUsage(agent.id)).codex);
         storeAgentLimits(agent.id, await deck.probeUsage(agent.id));
       } else if (agent.history === 'claude') {
         const known = state.agentLimits[agent.id];
@@ -2203,7 +2209,7 @@ function renderAgents() {
     }
 
     if (agent.history) {
-      const everything = (state.history || []).filter((item) => item.kind === agent.history);
+      const everything = (state.history || []).filter((item) => ownedBy(item, agent));
       const items = everything.filter((item) => !isAutomated(item));
       // 부모 대화 아래에 이미 보이는 것은 '다른 도구가 실행한 대화'에서 뺀다.
       const automated = everything.filter((item) => isAutomated(item) && !hasListedParent(item));
@@ -2318,7 +2324,7 @@ function adoptNewConversations() {
     if (!pane || !pane.started || entry.conversationId || !kind || !pane.knownIds) continue;
     const fresh = state.history.filter(
       (item) =>
-        item.kind === kind &&
+        ownedBy(item, agentOf(entry.agentId)) &&
         samePath(item.cwd, entry.cwd) &&
         !pane.knownIds.has(item.id) &&
         !claimed.has(item.id) &&
@@ -2723,6 +2729,24 @@ function openAgentsModal() {
   $('#agents-modal').classList.remove('hidden');
 }
 
+// 계정 추가: 새 에이전트를 만들고, 로그인할 수 있게 그 에이전트의 터미널 칸을 연다.
+async function addAccount(base) {
+  let cwd = state.config.recentFolders[0] || '';
+  if (!cwd || !(await deck.folderExists(cwd))) cwd = await deck.pickFolder();
+  if (!cwd) return;
+  try {
+    const added = await deck.addAccount(base.id);
+    closeAgentsModal();
+    const pane = await deck.addPane({ agentId: added.agentId, cwd });
+    // 로그인 화면은 CLI의 터미널 화면에서 뜬다.
+    applyConfig(await deck.setPaneView({ paneId: pane.paneId, view: 'terminal' }));
+    setFocus(pane.paneId);
+    toast('새 계정의 터미널 칸에서 로그인하세요. 로그인한 뒤에는 채팅 화면으로 바꿔 쓸 수 있습니다.', 9000);
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
 function closeAgentsModal() {
   $('#agents-modal').classList.add('hidden');
 }
@@ -2985,6 +3009,13 @@ async function init() {
       })),
       null,
       { label: '직접 입력', onClick: () => addRow(null) },
+      // 같은 CLI를 다른 계정으로 쓰는 에이전트를 만든다(Claude Code, Codex).
+      ...state.config.agents
+        .filter((agent) => (agent.history === 'claude' || agent.history === 'codex') && !agent.home)
+        .flatMap((agent, index) => [
+          ...(index === 0 ? [null] : []),
+          { label: `계정 추가 — ${agent.name}`, sub: '따로 로그인하는 계정', onClick: () => addAccount(agent) },
+        ]),
     ]);
   });
   $('#agents-cancel').addEventListener('click', closeAgentsModal);

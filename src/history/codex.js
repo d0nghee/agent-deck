@@ -3,6 +3,7 @@
 // Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-<시각>-<대화 ID>.jsonl
 // 첫 줄(session_meta)에 대화 ID와 작업 폴더가 들어 있다.
 
+const accounts = require('../accounts');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -85,21 +86,35 @@ function readSession(file, stat) {
 }
 
 // 모든 폴더의 대화를 최근 순으로 limit개까지 돌려준다.
-function listAll(limit) {
+// 계정 폴더 전부에서 기록 파일을 모은다.
+function sessionFiles(home) {
   const files = [];
-  walk(path.join(os.homedir(), '.codex', 'sessions'), files);
+  for (const account of accounts.dirs('codex')) {
+    if (home !== undefined && account.home !== home) continue;
+    walk(path.join(account.dir, 'sessions'), files);
+  }
+  return files;
+}
+
+// 계정마다 대화를 limit개까지 읽어 합친다. 항목의 home은 어느 계정 것인지(기본이면 빈 문자열).
+function listAll(limit) {
   const items = [];
-  for (const file of newestFirst(files, limit * 6)) {
-    const info = cached(file, (stat) => readSession(file, stat));
-    if (info && !info.sub) items.push(info);
-    if (items.length >= limit) break;
+  for (const { home } of accounts.dirs('codex')) {
+    let count = 0;
+    for (const file of newestFirst(sessionFiles(home), limit * 6)) {
+      const info = cached(file, (stat) => readSession(file, stat));
+      if (info && !info.sub) {
+        items.push({ ...info, home });
+        count += 1;
+      }
+      if (count >= limit) break;
+    }
   }
   return items;
 }
 
 function findFile(id) {
-  const files = [];
-  walk(path.join(os.homedir(), '.codex', 'sessions'), files);
+  const files = sessionFiles();
   return files.find((file) => file.endsWith(`-${id}.jsonl`)) || null;
 }
 
@@ -214,8 +229,7 @@ function parseText(text, lookahead) {
 // 그 대화가 띄운 하위 에이전트 스레드 목록
 //   { ref(스레드 ID), title, type, model, finished, toolUseId, updatedAt }
 function subagents(id) {
-  const files = [];
-  walk(path.join(os.homedir(), '.codex', 'sessions'), files);
+  const files = sessionFiles();
   const list = [];
   for (const file of files) {
     const info = cached(file, (stat) => readSession(file, stat));
@@ -277,9 +291,9 @@ function usage(id) {
 }
 
 // 가장 최근에 쓴 대화에서 한도 사용률만 가져온다(앱을 켰을 때 바로 보여 주기 위해).
-function latestLimits() {
-  const files = [];
-  walk(path.join(os.homedir(), '.codex', 'sessions'), files);
+// home: 어느 계정의 것인지(기본 계정은 빈 문자열).
+function latestLimits(home = '') {
+  const files = sessionFiles(home);
   for (const file of newestFirst(files, 8)) {
     const found = usageFromFile(file);
     if (found && found.limits.length) return { limits: found.limits, plan: found.plan, at: found.at };

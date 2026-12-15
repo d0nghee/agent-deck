@@ -22,10 +22,10 @@ function limitsFromSnapshot(snapshot) {
 }
 
 // { limits, plan, at } 또는 null
-async function probeCodexLimits({ shell, command }) {
+async function probeCodexLimits({ shell, command, extraEnv = {} }) {
   const resolved = await resolveCommand(shell, command);
   return new Promise((resolve) => {
-    const proc = spawnCli(resolved, ['app-server'], { cwd: os.homedir(), env: cliEnv() });
+    const proc = spawnCli(resolved, ['app-server'], { cwd: os.homedir(), env: { ...cliEnv(), ...extraEnv } });
     let done = false;
     const finish = (result) => {
       if (done) return;

@@ -21,6 +21,7 @@ const { createCodexChat } = require('./codex');
 const { createAgyChat } = require('./agy');
 const modes = require('../modes');
 const models = require('../models');
+const accounts = require('../accounts');
 
 // 그 에이전트를 채팅 화면으로 구동할 드라이버 종류. 없으면 빈 문자열(터미널 화면만 가능).
 // Claude와 Codex는 에이전트의 "대화 기록" 설정으로, Antigravity는 실행 명령(agy)으로 가린다.
@@ -132,6 +133,7 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
       cwd: pane.cwd,
       conversationId: pane.conversationId,
       emit: (event) => emit(pane.id, event),
+      extraEnv: accounts.envFor(agent), // 그 에이전트의 계정(설정 폴더)
     };
     const kind = chatKind(agent);
     if (kind === 'claude') {
