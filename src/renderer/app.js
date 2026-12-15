@@ -1503,6 +1503,15 @@ function showUsage(agentId, paneId, anchor, pinned = false) {
   if (meta) facts.push(meta);
   for (const fact of facts) pop.append(el('div', 'usage-fact', fact));
 
+  // 계정: 보관해 둔 로그인 목록. 누르면 그 계정으로 바꿔 끼운다(터미널의 CLI도 같은 계정을 따른다).
+  if (!agent.home && (agent.history === 'claude' || agent.history === 'codex')) {
+    const box = el('div', 'usage-accounts');
+    pop.append(box);
+    renderAccounts(box, agent, () => {
+      if (!$('#usage-pop').classList.contains('hidden')) showUsage(agentId, paneId, anchor, usagePinned);
+    });
+  }
+
   const stored = state.agentLimits[agentId];
   const foot = el('div', 'usage-foot');
   foot.append(
@@ -1531,6 +1540,114 @@ function showUsage(agentId, paneId, anchor, pinned = false) {
   const height = pop.offsetHeight;
   pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
   pop.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
+}
+
+// ---------- 계정 전환 ----------
+// 사용량 카드 안의 계정 목록. 지금 계정에는 점이 찍히고, 다른 계정에는 마지막으로 본 사용량이 흐리게 보인다.
+async function renderAccounts(box, agent, redraw) {
+  let found;
+  try {
+    found = await deck.listAccounts(agent.id);
+  } catch {
+    return;
+  }
+  if (!found.supported || !box.isConnected) return;
+  box.replaceChildren();
+  for (const account of found.accounts) {
+    const row = el('button', `account-row ${account.active ? 'active' : ''}`);
+    row.type = 'button';
+    const most = account.limits.length ? Math.max(...account.limits.map((limit) => limit.usedPercent)) : null;
+    row.append(el('span', 'account-dot'), el('span', 'account-label', account.label));
+    if (!account.active && most !== null) row.append(el('span', 'account-usage', `${most}%`));
+    row.title = account.active
+      ? '지금 쓰는 계정'
+      : [
+          '누르면 이 계정으로 전환합니다',
+          ...account.limits.map((limit) => `${limit.label} ${limit.usedPercent}%`),
+          account.limitsAt ? `${relativeTime(account.limitsAt)} 기준` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+    if (!account.active) {
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        switchAccount(agent, account, redraw);
+      });
+      const remove = el('span', 'account-remove', '×');
+      remove.title = '보관한 로그인 지우기';
+      remove.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!deck.confirm(`${account.label}의 보관된 로그인을 지울까요?\n다시 쓰려면 새로 로그인해야 합니다.`)) return;
+        await deck.removeAccount({ agentId: agent.id, id: account.id });
+        redraw();
+      });
+      row.append(remove);
+    }
+    box.append(row);
+  }
+  const add = el('button', 'tool-link account-add', '계정 추가');
+  add.title = '브라우저에서 다른 계정으로 로그인합니다. 지금 계정은 보관해 두고 언제든 되돌릴 수 있습니다';
+  add.addEventListener('click', (e) => {
+    e.stopPropagation();
+    addAccount(agent, redraw);
+  });
+  box.append(add);
+}
+
+// 지금 이 에이전트로 알고 있는 사용량(떠나는 계정 옆에 남겨 둔다)
+function knownUsage(agent) {
+  const known = state.agentLimits[agent.id];
+  return known ? { limits: known.limits, at: known.at } : null;
+}
+
+// 전환한 뒤: 새 계정의 사용량으로 바꾸고 최신 값을 다시 받는다.
+function afterAccountChange(agent, accounts) {
+  const active = accounts.find((account) => account.active);
+  if (active && active.limits.length) state.agentLimits[agent.id] = { limits: active.limits, plan: '', at: active.limitsAt || Date.now() };
+  else delete state.agentLimits[agent.id];
+  localStorage.setItem('agentLimits', JSON.stringify(state.agentLimits));
+  for (const pane of state.panes.values()) renderUsageChip(pane);
+  renderAgents();
+  fetchLimits(agent, true);
+}
+
+async function switchAccount(agent, account, redraw) {
+  const message = `${agent.name}의 계정을 ${account.label}(으)로 바꿀까요?\n\n터미널에서 직접 쓰는 ${agent.name} CLI도 이 계정을 쓰게 됩니다. 다른 곳에서 실행 중인 ${agent.name}이 있으면 먼저 끝내 주세요.`;
+  if (!deck.confirm(message)) return;
+  try {
+    const result = await deck.switchAccount({ agentId: agent.id, id: account.id, usage: knownUsage(agent) });
+    afterAccountChange(agent, result.accounts);
+    toast(`${agent.name}: ${account.label}`, 4000);
+  } catch (error) {
+    toast(errorText(error), 6000);
+  }
+  redraw();
+}
+
+// 계정 추가: 지금 로그인을 보관해 두고 브라우저에서 다른 계정으로 로그인한다. 진행 중 알림을 누르면 취소한다.
+async function addAccount(agent, redraw) {
+  const node = $('#toast');
+  const cancel = () => deck.cancelAccountLogin();
+  toast(`${agent.name}: 브라우저에서 추가할 계정으로 로그인해 주세요… (이 알림을 누르면 취소)`, 0);
+  node.classList.add('clickable');
+  node.addEventListener('click', cancel);
+  let done;
+  try {
+    done = await deck.addAccount({ agentId: agent.id, usage: knownUsage(agent) });
+  } catch (error) {
+    done = { ok: false, detail: errorText(error), accounts: [] };
+  }
+  node.removeEventListener('click', cancel);
+  node.classList.remove('clickable');
+  if (done.ok) {
+    afterAccountChange(agent, done.accounts);
+    toast(done.same ? `${agent.name}: 같은 계정(${done.label})으로 다시 로그인했습니다.` : `${agent.name}: ${done.label} 계정을 추가하고 전환했습니다.`, 6000);
+  } else if (done.cancelled) {
+    toast('계정 추가를 취소했습니다. 원래 계정 그대로입니다.', 5000);
+  } else {
+    toast(`계정을 추가하지 못했습니다. 원래 계정 그대로입니다.${done.detail ? `\n${done.detail}` : ''}`, 9000);
+  }
+  redraw();
 }
 
 // 커서를 올리면 카드가 뜨고, 벗어나면 잠시 뒤 사라진다(카드 위로 옮겨 가면 유지).
@@ -2729,44 +2846,6 @@ function openAgentsModal() {
   $('#agents-modal').classList.remove('hidden');
 }
 
-// 계정 추가: 새 에이전트를 만들고 바로 로그인을 진행한다.
-async function addAccount(base) {
-  try {
-    const added = await deck.addAccount(base.id);
-    closeAgentsModal();
-    applyConfig(added.config);
-    await loginAccount(agentOf(added.agentId));
-  } catch (error) {
-    toast(errorText(error));
-  }
-}
-
-// 앱 안에서 로그인: CLI가 브라우저를 열고, 거기서 로그인을 마치면 끝난다. 진행 중 알림을 누르면 취소한다.
-async function loginAccount(agent) {
-  const node = $('#toast');
-  const cancel = () => deck.cancelAccountLogin();
-  toast(`${agent.name}: 브라우저에서 로그인해 주세요… (이 알림을 누르면 취소)`, 0);
-  node.classList.add('clickable');
-  node.addEventListener('click', cancel);
-  let done = null;
-  try {
-    done = await deck.loginAccount(agent.id);
-  } catch (error) {
-    done = { ok: false, detail: errorText(error) };
-  }
-  node.removeEventListener('click', cancel);
-  node.classList.remove('clickable');
-  if (done.ok) {
-    toast(`${agent.name} 로그인 완료${done.label ? ` (${done.label})` : ''}`, 6000);
-    fetchLimits(agent, true);
-    refreshHistory();
-  } else if (done.cancelled) {
-    toast('로그인을 취소했습니다. 에이전트 관리의 추가 메뉴에서 다시 로그인할 수 있습니다.', 6000);
-  } else {
-    toast(`${agent.name} 로그인에 실패했습니다.${done.detail ? `\n${done.detail}` : ''}`, 10000);
-  }
-}
-
 function closeAgentsModal() {
   $('#agents-modal').classList.add('hidden');
 }
@@ -3029,23 +3108,6 @@ async function init() {
       })),
       null,
       { label: '직접 입력', onClick: () => addRow(null) },
-      // 같은 CLI를 다른 계정으로 쓰는 에이전트를 만든다(Claude Code, Codex).
-      ...state.config.agents
-        .filter((agent) => (agent.history === 'claude' || agent.history === 'codex') && !agent.home)
-        .flatMap((agent, index) => [
-          ...(index === 0 ? [null] : []),
-          { label: `계정 추가 — ${agent.name}`, sub: '따로 로그인하는 계정', onClick: () => addAccount(agent) },
-        ]),
-      // 이미 만든 추가 계정은 여기서 다시 로그인할 수 있다.
-      ...state.config.agents
-        .filter((agent) => agent.home)
-        .map((agent) => ({
-          label: `로그인 — ${agent.name}`,
-          onClick: () => {
-            closeAgentsModal();
-            loginAccount(agent);
-          },
-        })),
     ]);
   });
   $('#agents-cancel').addEventListener('click', closeAgentsModal);

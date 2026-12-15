@@ -20,6 +20,7 @@ const appUpdate = require('./app-update');
 const shells = require('./shell');
 const accounts = require('./accounts');
 const accountLogin = require('./account-login');
+const { createAccountSwitch } = require('./account-switch');
 const { createDispatcher } = require('./chat/dispatch');
 const { createCollab } = require('./collab');
 
@@ -703,62 +704,53 @@ function registerIpc() {
     return config;
   });
 
-  // 계정 추가: 같은 CLI를 다른 계정으로 쓰는 에이전트를 하나 만든다. 설정 폴더는 앱의 설정 폴더 아래에 둔다.
-  // 로그인은 이어서 accounts:login으로 진행한다.
-  ipcMain.handle('agents:addAccount', (_e, baseId) => {
-    const base = config.agents.find((agent) => agent.id === baseId);
-    if (!base || (base.history !== 'claude' && base.history !== 'codex')) throw new Error('계정을 추가할 수 없는 에이전트입니다.');
-    const id = newId('a');
-    const home = path.join(app.getPath('userData'), 'accounts', id);
-    fs.mkdirSync(home, { recursive: true });
-    // 기본 계정의 설정 파일(로그인 정보가 아닌 것)을 가져와, 새 계정에서도 같은 설정으로 시작하게 한다.
-    // 로그인 정보, 대화 기록, 플러그인·스킬 폴더는 가져오지 않는다.
-    const from = accounts.dirOf(base.history, '');
-    for (const name of base.history === 'codex' ? ['config.toml', 'AGENTS.md'] : ['settings.json', 'CLAUDE.md']) {
-      try {
-        fs.copyFileSync(path.join(from, name), path.join(home, name), fs.constants.COPYFILE_EXCL);
-      } catch {
-        // 없는 파일은 건너뛴다
-      }
-    }
-    const root = base.name.replace(/\s*\d+$/, '');
-    let n = 2;
-    while (config.agents.some((agent) => agent.name === `${root} ${n}`)) n += 1;
-    const agent = { ...base, id, name: `${root} ${n}`, home };
-    config.agents.push(agent);
-    accounts.sync(config.agents);
-    saveConfig();
-    return { config, agentId: id };
+  // ---- 계정 전환 ----
+  // 보관해 둔 로그인을 바꿔 끼운다(src/account-switch.js). 기본 설정 폴더를 쓰는 Claude Code·Codex 에이전트만 해당한다.
+  const accountSwitch = createAccountSwitch({
+    storeDir: path.join(app.getPath('userData'), 'accounts-saved'),
+    // 그 CLI의 칸이 응답 중이면 전환하지 않는다(CLI의 토큰 갱신이 바꿔 끼운 파일을 덮어쓸 수 있다).
+    isBusy: (kind) =>
+      config.panes.some((pane) => {
+        const agent = config.agents.find((item) => item.id === pane.agentId);
+        return agent && agent.history === kind && !agent.home && dispatcher.isBusy(pane.id);
+      }),
   });
-
-  // 추가 계정의 로그인을 앱 안에서 진행한다. CLI가 브라우저를 열고, 사용자가 로그인을 마치면 끝난다.
-  let loginJob = null;
-  ipcMain.handle('accounts:login', async (_e, agentId) => {
-    const agent = config.agents.find((a) => a.id === agentId);
-    if (!agent || !agent.home) return { ok: false, detail: '추가 계정이 아닙니다.' };
-    if (loginJob) loginJob.cancel();
-    const job = accountLogin.login({ shell: config.shell, agent, onStatus: (url) => send('accounts:loginUrl', url) });
-    loginJob = job;
-    try {
-      return await job.promise;
-    } catch (error) {
-      return { ok: false, detail: String((error && error.message) || error) };
-    } finally {
-      if (loginJob === job) loginJob = null;
+  const switchable = (agentId) => {
+    const agent = config.agents.find((item) => item.id === agentId);
+    if (!agent || agent.home || (agent.history !== 'claude' && agent.history !== 'codex')) throw new Error('계정을 전환할 수 없는 에이전트입니다.');
+    return agent;
+  };
+  // 계정이 바뀌면, 떠 있는 Claude 프로세스가 예전 로그인을 들고 있지 않게 다음 메시지 때 새로 띄운다.
+  const reloadKind = (kind) => {
+    for (const pane of config.panes) {
+      const agent = config.agents.find((item) => item.id === pane.agentId);
+      if (agent && agent.history === kind) chatManager.modeChanged(pane.id);
     }
+  };
+  let loginJob = null;
+  ipcMain.handle('accounts:list', (_e, agentId) => accountSwitch.list(switchable(agentId).history));
+  ipcMain.handle('accounts:switch', (_e, { agentId, id, usage }) => {
+    const agent = switchable(agentId);
+    const result = accountSwitch.switchTo(agent.history, String(id), usage || null);
+    reloadKind(agent.history);
+    return result;
+  });
+  ipcMain.handle('accounts:add', async (_e, { agentId, usage }) => {
+    const agent = switchable(agentId);
+    const result = await accountSwitch.add(agent.history, usage || null, () => {
+      if (loginJob) loginJob.cancel();
+      loginJob = accountLogin.login({ shell: config.shell, agent });
+      return loginJob.promise.finally(() => {
+        loginJob = null;
+      });
+    });
+    reloadKind(agent.history);
+    return result;
   });
   ipcMain.handle('accounts:cancelLogin', () => {
     if (loginJob) loginJob.cancel();
   });
-  ipcMain.handle('accounts:status', async (_e, agentId) => {
-    const agent = config.agents.find((a) => a.id === agentId);
-    if (!agent) return { loggedIn: false, label: '' };
-    try {
-      return await accountLogin.status({ shell: config.shell, agent });
-    } catch {
-      return { loggedIn: false, label: '' };
-    }
-  });
+  ipcMain.handle('accounts:remove', (_e, { agentId, id }) => accountSwitch.remove(switchable(agentId).history, String(id)));
 
   ipcMain.handle('agents:save', (_e, list) => {
     const agents = cleanAgents(list, Object.fromEntries(config.agents.map((agent) => [agent.id, agent.home || ''])));

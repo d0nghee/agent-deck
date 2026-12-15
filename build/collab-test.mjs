@@ -255,8 +255,95 @@ console.log('COLLAB TEST OK');
   // Claude: status는 JSON으로 읽는다
   const st = await login.status({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh', agent: { ...agent, command: 'node', history: 'claude' }, spawn: fakeSpawn(() => ({ out: '{"loggedIn":true,"email":"a@b.c"}', code: 0 })) });
   assert.deepEqual(st, { loggedIn: true, label: 'a@b.c' });
-  // 추가 계정이 아니면 하지 않는다
-  done = await login.login({ shell: 'x', agent: { ...agent, home: '' } }).promise;
+  // 로그인 명령이 없는 CLI는 하지 않는다
+  done = await login.login({ shell: 'x', agent: { ...agent, history: '' } }).promise;
   assert.equal(done.ok, false);
   console.log('ACCOUNT LOGIN TEST OK');
+}
+
+// ---- 계정 전환(가짜 로그인 파일로. 실제 로그인 파일은 건드리지 않는다) ----
+{
+  const { createAccountSwitch } = require('../src/account-switch.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acct-switch-'));
+  const jwt = (email) => `x.${Buffer.from(JSON.stringify({ email })).toString('base64url')}.y`;
+  const codexCred = (email, refresh) => JSON.stringify({ tokens: { id_token: jwt(email), account_id: `acc-${email}`, refresh_token: refresh } });
+  const paths = {
+    codex: { cred: path.join(dir, 'codex', 'auth.json') },
+    claude: { cred: path.join(dir, 'claude', '.credentials.json'), state: path.join(dir, 'claude.json') },
+  };
+  fs.mkdirSync(path.dirname(paths.codex.cred), { recursive: true });
+  fs.mkdirSync(path.dirname(paths.claude.cred), { recursive: true });
+  let busy = false;
+  const sw = createAccountSwitch({ storeDir: path.join(dir, 'store'), paths, isBusy: () => busy });
+  const readCred = () => JSON.parse(fs.readFileSync(paths.codex.cred, 'utf8'));
+
+  // 로그인 전: 목록이 비어 있다
+  assert.deepEqual(sw.list('codex').accounts, []);
+  // A로 로그인된 상태: 보관하지 않아도 지금 계정이 보인다
+  fs.writeFileSync(paths.codex.cred, codexCred('a@x.com', 'ra1'));
+  assert.deepEqual(sw.list('codex').accounts.map((a) => [a.label, a.active, a.saved]), [['a@x.com', true, false]]);
+  // B 추가: A를 보관하고 치운 뒤 로그인, 성공하면 B가 활성
+  let added = await sw.add('codex', { limits: [{ label: '주간', usedPercent: 89 }], at: 111 }, async () => {
+    assert.equal(fs.existsSync(paths.codex.cred), false, '로그인하는 동안 이전 로그인은 치워져 있다');
+    fs.writeFileSync(paths.codex.cred, codexCred('b@x.com', 'rb1'));
+    return { ok: true };
+  });
+  assert.equal(added.ok, true);
+  assert.deepEqual(added.accounts.map((a) => [a.label, a.active]), [['b@x.com', true], ['a@x.com', false]]);
+  assert.equal(added.accounts[1].limits[0].usedPercent, 89, '떠난 계정의 사용량이 남는다');
+  const idA = added.accounts[1].id;
+  const idB = added.accounts[0].id;
+  // CLI가 B의 토큰을 갱신했다고 치고 A로 전환: 갱신된 B가 보관되고 A가 끼워진다
+  fs.writeFileSync(paths.codex.cred, codexCred('b@x.com', 'rb2'));
+  let after = sw.switchTo('codex', idA, { limits: [{ label: '주간', usedPercent: 5 }], at: 222 });
+  assert.equal(readCred().tokens.refresh_token, 'ra1');
+  assert.deepEqual(after.accounts.map((a) => [a.label, a.active]), [['a@x.com', true], ['b@x.com', false]]);
+  // 다시 B로: 갱신됐던 토큰(rb2)이 돌아온다
+  sw.switchTo('codex', idB, null);
+  assert.equal(readCred().tokens.refresh_token, 'rb2', '전환 직전에 다시 보관한 최신 로그인이 돌아온다');
+  // 응답 중이면 전환하지 않는다
+  busy = true;
+  assert.throws(() => sw.switchTo('codex', idA, null), /응답 중/);
+  await assert.rejects(() => sw.add('codex', null, async () => ({ ok: true })), /응답 중/);
+  busy = false;
+  // 추가를 취소하면 원래 로그인으로 돌아온다
+  added = await sw.add('codex', null, async () => ({ ok: false, cancelled: true }));
+  assert.equal(added.ok, false);
+  assert.equal(readCred().tokens.refresh_token, 'rb2');
+  assert.equal(fs.existsSync(`${paths.codex.cred}.agentdeck-backup`), false);
+  // 로그인 도중 오류가 나도 돌아온다
+  await assert.rejects(() => sw.add('codex', null, async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(readCred().tokens.refresh_token, 'rb2');
+  // 같은 계정으로 다시 로그인하면 새 계정이 늘지 않는다
+  added = await sw.add('codex', null, async () => { fs.writeFileSync(paths.codex.cred, codexCred('b@x.com', 'rb3')); return { ok: true }; });
+  assert.equal(added.same, true);
+  assert.equal(added.accounts.length, 2);
+  // 보관 사본 지우기, 잘못된 id
+  assert.equal(sw.remove('codex', idA).accounts.length, 1);
+  assert.throws(() => sw.remove('codex', '../../x'), /찾을 수 없습니다/);
+  assert.throws(() => sw.switchTo('codex', idA, null), /찾을 수 없습니다/);
+
+  // Claude: 로그인 파일과 함께 계정 표시 정보(oauthAccount)만 바뀌고 나머지 설정은 그대로다
+  const state = (uuid, email) => JSON.stringify({ theme: 'dark', oauthAccount: { accountUuid: uuid, emailAddress: email }, projects: { x: 1 } });
+  fs.writeFileSync(paths.claude.cred, JSON.stringify({ claudeAiOauth: { refreshToken: 'c1' } }));
+  fs.writeFileSync(paths.claude.state, state('u1', 'one@x.com'));
+  const c = await sw.add('claude', null, async () => {
+    fs.writeFileSync(paths.claude.cred, JSON.stringify({ claudeAiOauth: { refreshToken: 'c2' } }));
+    fs.writeFileSync(paths.claude.state, state('u2', 'two@x.com'));
+    return { ok: true };
+  });
+  assert.deepEqual(c.accounts.map((a) => [a.label, a.active]), [['two@x.com', true], ['one@x.com', false]]);
+  sw.switchTo('claude', c.accounts[1].id, null);
+  assert.equal(JSON.parse(fs.readFileSync(paths.claude.cred, 'utf8')).claudeAiOauth.refreshToken, 'c1');
+  const st = JSON.parse(fs.readFileSync(paths.claude.state, 'utf8'));
+  assert.equal(st.oauthAccount.emailAddress, 'one@x.com');
+  assert.deepEqual([st.theme, st.projects.x], ['dark', 1], '다른 설정은 그대로다');
+  // 지원하지 않는 곳
+  const none = createAccountSwitch({ storeDir: path.join(dir, 's2'), paths: { codex: paths.codex, claude: null } });
+  assert.equal(none.list('claude').supported, false);
+  assert.throws(() => none.switchTo('claude', idA, null), /지원하지 않습니다/);
+  // 화면에 보내는 목록에 로그인 내용이 섞이지 않는다
+  assert.ok(!JSON.stringify(sw.list('codex')).includes('rb3') && !JSON.stringify(sw.list('claude')).includes('c1'));
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log('ACCOUNT SWITCH TEST OK');
 }

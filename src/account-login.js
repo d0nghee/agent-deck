@@ -71,7 +71,7 @@ function login({ shell, agent, onStatus = () => {}, spawn }) {
   let cancelled = false;
   const promise = (async () => {
     const args = LOGIN_ARGS[agent.history];
-    if (!args || !agent.home) return { ok: false, detail: '이 에이전트는 앱에서 로그인할 수 없습니다.' };
+    if (!args) return { ok: false, detail: '이 에이전트는 앱에서 로그인할 수 없습니다.' };
     const env = { ...cliEnv(), ...accounts.envFor(agent) };
     const resolved = await resolveCommand(shell, agent.command);
     const job = run(
