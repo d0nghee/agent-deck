@@ -908,6 +908,11 @@ body.pane-dragging * {
   color: color-mix(in srgb, var(--text) 55%, transparent);
 }
 
+#toast.clickable {
+  cursor: pointer;
+  pointer-events: auto;
+}
+
 .link-tip {
   white-space: pre-line;
   position: fixed;

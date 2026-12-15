@@ -216,3 +216,47 @@ function setup({ modes = {}, answers = [] } = {}) {
 }
 
 console.log('COLLAB TEST OK');
+
+// ---- 계정 로그인(가짜 CLI로. 명령 찾기만 실제 셸로 node를 찾는다) ----
+{
+  const { EventEmitter } = await import('node:events');
+  const login = require('../src/account-login.js');
+  const calls = [];
+  const fakeSpawn = (behaviour) => (resolved, args, options) => {
+    calls.push({ args, home: options.env.CODEX_HOME || options.env.CLAUDE_CONFIG_DIR || '' });
+    const proc = new EventEmitter();
+    proc.stdout = new EventEmitter();
+    proc.stderr = new EventEmitter();
+    proc.stdin = { on() {}, end() {} };
+    proc.pid = 0;
+    proc.exitCode = null;
+    setTimeout(() => {
+      const { out = '', code = 0 } = behaviour(args);
+      if (out) proc.stdout.emit('data', out);
+      proc.exitCode = code;
+      proc.emit('exit', code);
+    }, 5);
+    return proc;
+  };
+  const agent = { id: 'a2', name: 'Codex 2', command: process.execPath, history: 'codex', home: path.join(os.tmpdir(), 'acct-x') };
+  const urls = [];
+  // 성공: login이 0으로 끝나고 status도 0
+  let job = login.login({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh', agent: { ...agent, command: 'node' }, onStatus: (u) => urls.push(u), spawn: fakeSpawn((args) => (args[1] === 'status' ? { out: 'Logged in using ChatGPT\n', code: 0 } : { out: 'Open https://auth.example/x to sign in\n', code: 0 })) });
+  let done = await job.promise;
+  assert.equal(done.ok, true);
+  assert.deepEqual(calls.map((c) => c.args.join(' ')), ['login', 'login status']);
+  assert.ok(calls.every((c) => c.home === agent.home), '그 계정의 폴더로 실행한다');
+  assert.deepEqual(urls, ['https://auth.example/x']);
+  // 실패: status가 로그인 안 됨
+  job = login.login({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh', agent: { ...agent, command: 'node' }, spawn: fakeSpawn((args) => (args[1] === 'status' ? { out: 'Not logged in\n', code: 1 } : { out: 'error: denied\n', code: 1 })) });
+  done = await job.promise;
+  assert.equal(done.ok, false);
+  assert.match(done.detail, /denied/);
+  // Claude: status는 JSON으로 읽는다
+  const st = await login.status({ shell: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh', agent: { ...agent, command: 'node', history: 'claude' }, spawn: fakeSpawn(() => ({ out: '{"loggedIn":true,"email":"a@b.c"}', code: 0 })) });
+  assert.deepEqual(st, { loggedIn: true, label: 'a@b.c' });
+  // 추가 계정이 아니면 하지 않는다
+  done = await login.login({ shell: 'x', agent: { ...agent, home: '' } }).promise;
+  assert.equal(done.ok, false);
+  console.log('ACCOUNT LOGIN TEST OK');
+}

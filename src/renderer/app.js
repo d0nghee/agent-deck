@@ -2729,21 +2729,41 @@ function openAgentsModal() {
   $('#agents-modal').classList.remove('hidden');
 }
 
-// 계정 추가: 새 에이전트를 만들고, 로그인할 수 있게 그 에이전트의 터미널 칸을 연다.
+// 계정 추가: 새 에이전트를 만들고 바로 로그인을 진행한다.
 async function addAccount(base) {
-  let cwd = state.config.recentFolders[0] || '';
-  if (!cwd || !(await deck.folderExists(cwd))) cwd = await deck.pickFolder();
-  if (!cwd) return;
   try {
     const added = await deck.addAccount(base.id);
     closeAgentsModal();
-    const pane = await deck.addPane({ agentId: added.agentId, cwd });
-    // 로그인 화면은 CLI의 터미널 화면에서 뜬다.
-    applyConfig(await deck.setPaneView({ paneId: pane.paneId, view: 'terminal' }));
-    setFocus(pane.paneId);
-    toast('새 계정의 터미널 칸에서 로그인하세요. 로그인한 뒤에는 채팅 화면으로 바꿔 쓸 수 있습니다.', 9000);
+    applyConfig(added.config);
+    await loginAccount(agentOf(added.agentId));
   } catch (error) {
     toast(errorText(error));
+  }
+}
+
+// 앱 안에서 로그인: CLI가 브라우저를 열고, 거기서 로그인을 마치면 끝난다. 진행 중 알림을 누르면 취소한다.
+async function loginAccount(agent) {
+  const node = $('#toast');
+  const cancel = () => deck.cancelAccountLogin();
+  toast(`${agent.name}: 브라우저에서 로그인해 주세요… (이 알림을 누르면 취소)`, 0);
+  node.classList.add('clickable');
+  node.addEventListener('click', cancel);
+  let done = null;
+  try {
+    done = await deck.loginAccount(agent.id);
+  } catch (error) {
+    done = { ok: false, detail: errorText(error) };
+  }
+  node.removeEventListener('click', cancel);
+  node.classList.remove('clickable');
+  if (done.ok) {
+    toast(`${agent.name} 로그인 완료${done.label ? ` (${done.label})` : ''}`, 6000);
+    fetchLimits(agent, true);
+    refreshHistory();
+  } else if (done.cancelled) {
+    toast('로그인을 취소했습니다. 에이전트 관리의 추가 메뉴에서 다시 로그인할 수 있습니다.', 6000);
+  } else {
+    toast(`${agent.name} 로그인에 실패했습니다.${done.detail ? `\n${done.detail}` : ''}`, 10000);
   }
 }
 
@@ -3016,6 +3036,16 @@ async function init() {
           ...(index === 0 ? [null] : []),
           { label: `계정 추가 — ${agent.name}`, sub: '따로 로그인하는 계정', onClick: () => addAccount(agent) },
         ]),
+      // 이미 만든 추가 계정은 여기서 다시 로그인할 수 있다.
+      ...state.config.agents
+        .filter((agent) => agent.home)
+        .map((agent) => ({
+          label: `로그인 — ${agent.name}`,
+          onClick: () => {
+            closeAgentsModal();
+            loginAccount(agent);
+          },
+        })),
     ]);
   });
   $('#agents-cancel').addEventListener('click', closeAgentsModal);

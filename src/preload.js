@@ -34,6 +34,10 @@ contextBridge.exposeInMainWorld('deck', {
   desktopPins: (agentId) => ipcRenderer.invoke('pins:desktop', agentId),
   saveAgents: (list) => ipcRenderer.invoke('agents:save', list),
   addAccount: (baseId) => ipcRenderer.invoke('agents:addAccount', baseId),
+  loginAccount: (agentId) => ipcRenderer.invoke('accounts:login', agentId),
+  cancelAccountLogin: () => ipcRenderer.invoke('accounts:cancelLogin'),
+  accountStatus: (agentId) => ipcRenderer.invoke('accounts:status', agentId),
+  onAccountLoginUrl: (handler) => on('accounts:loginUrl', handler),
 
   setPaneView: (args) => ipcRenderer.invoke('pane:setView', args),
   setPaneMode: (args) => ipcRenderer.invoke('pane:setMode', args),

@@ -19,6 +19,7 @@ const fileLinks = require('./file-links');
 const appUpdate = require('./app-update');
 const shells = require('./shell');
 const accounts = require('./accounts');
+const accountLogin = require('./account-login');
 const { createDispatcher } = require('./chat/dispatch');
 const { createCollab } = require('./collab');
 
@@ -703,7 +704,7 @@ function registerIpc() {
   });
 
   // 계정 추가: 같은 CLI를 다른 계정으로 쓰는 에이전트를 하나 만든다. 설정 폴더는 앱의 설정 폴더 아래에 둔다.
-  // 로그인은 사용자가 그 에이전트의 터미널 칸에서 직접 한다.
+  // 로그인은 이어서 accounts:login으로 진행한다.
   ipcMain.handle('agents:addAccount', (_e, baseId) => {
     const base = config.agents.find((agent) => agent.id === baseId);
     if (!base || (base.history !== 'claude' && base.history !== 'codex')) throw new Error('계정을 추가할 수 없는 에이전트입니다.');
@@ -728,6 +729,35 @@ function registerIpc() {
     accounts.sync(config.agents);
     saveConfig();
     return { config, agentId: id };
+  });
+
+  // 추가 계정의 로그인을 앱 안에서 진행한다. CLI가 브라우저를 열고, 사용자가 로그인을 마치면 끝난다.
+  let loginJob = null;
+  ipcMain.handle('accounts:login', async (_e, agentId) => {
+    const agent = config.agents.find((a) => a.id === agentId);
+    if (!agent || !agent.home) return { ok: false, detail: '추가 계정이 아닙니다.' };
+    if (loginJob) loginJob.cancel();
+    const job = accountLogin.login({ shell: config.shell, agent, onStatus: (url) => send('accounts:loginUrl', url) });
+    loginJob = job;
+    try {
+      return await job.promise;
+    } catch (error) {
+      return { ok: false, detail: String((error && error.message) || error) };
+    } finally {
+      if (loginJob === job) loginJob = null;
+    }
+  });
+  ipcMain.handle('accounts:cancelLogin', () => {
+    if (loginJob) loginJob.cancel();
+  });
+  ipcMain.handle('accounts:status', async (_e, agentId) => {
+    const agent = config.agents.find((a) => a.id === agentId);
+    if (!agent) return { loggedIn: false, label: '' };
+    try {
+      return await accountLogin.status({ shell: config.shell, agent });
+    } catch {
+      return { loggedIn: false, label: '' };
+    }
   });
 
   ipcMain.handle('agents:save', (_e, list) => {
