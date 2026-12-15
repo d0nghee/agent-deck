@@ -51,6 +51,22 @@ async function installedVersions(shell) {
   }
 }
 
+// npm의 오류 출력에서 원인을 알려 주는 줄을 고른다. 마지막 줄은 대개 로그 파일 위치뿐이라 쓸모가 없다.
+function failureReason(stderr) {
+  const lines = String(stderr || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^npm (ERR!|error)\s*/i, '').trim())
+    .filter((line) => line && !/complete log of this run|_logs[\\/]/i.test(line));
+  if (!lines.length) return '설치에 실패했습니다.';
+  const code = lines.find((line) => /^code\s+\S+/i.test(line)) || '';
+  // 권한 문제는 흔하고 해결 방법이 정해져 있어서 따로 알려 준다.
+  if (/EACCES|EPERM/i.test(code) || lines.some((line) => /EACCES|permission denied/i.test(line))) {
+    return '전역 설치 폴더에 쓸 권한이 없습니다. 터미널에서 직접 업데이트해 주세요 (sudo가 필요할 수 있습니다).';
+  }
+  const detail = lines.filter((line) => line !== code && !/^(syscall|errno|path|dest)\b/i.test(line)).slice(0, 2);
+  return [code, ...detail].filter(Boolean).join(' · ').slice(0, 300);
+}
+
 // agents: [{ name, updatePackage }]. onStatus(text)로 진행 상황을 알린다.
 // 결과: [{ name, pkg, from, to, updated, error }] — 새 버전이 있었던 것만 담는다.
 async function updateAll({ shell, agents, onStatus }) {
@@ -90,7 +106,7 @@ async function updateAll({ shell, agents, onStatus }) {
       ...item,
       to: updated ? now : item.to,
       updated,
-      error: updated ? '' : (install.stderr.trim().split(/\r?\n/).pop() || '설치에 실패했습니다.').slice(0, 300),
+      error: updated ? '' : failureReason(install.stderr),
     });
   }
   return results;
