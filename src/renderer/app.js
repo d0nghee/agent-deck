@@ -351,8 +351,8 @@ function createPane(paneId) {
   const carry = headButton('carry', '요약해 새 대화');
   carry.classList.add('hidden');
   carry.title = '이 대화의 내용을 넘겨 새 대화에서 요약하고 이어갑니다 (대화가 길어져 느려졌을 때)';
-  const restart = headButton('restart', '새로 시작');
-  restart.title = '새 대화를 시작합니다';
+  const restart = headButton('restart', '새 대화');
+  restart.title = isChat ? '이 칸에서 새 대화를 시작합니다 (지금 대화를 이어받거나 빈 대화로)' : '새 대화를 시작합니다';
   const subButton = el('button', 'btn ghost small hidden', '하위 에이전트');
   subButton.title = '이 대화가 띄운 하위 에이전트의 대화를 봅니다';
   const viewToggle = headButton(isChat ? 'terminal' : 'chat', isChat ? '터미널' : '채팅');
@@ -370,10 +370,9 @@ function createPane(paneId) {
   const actions = el('div', 'pane-actions');
   tools.append(status, usageChip, actions);
   titleBox.append(name, convTitle);
-  // 채팅 칸에는 '새로 시작'을 두지 않는다(칸이 좁아지면 줄이 밀린다). ＋ 메뉴의 '새 대화 시작'으로 한다.
-  // 터미널 칸은 CLI가 끝났을 때 다시 띄울 버튼이 필요해서 남긴다.
-  if (isChat) actions.append(handoff, resume, carry, viewToggle, close);
-  else actions.append(handoff, resume, carry, restart, viewToggle, close);
+  // 새 대화는 칸 머리글에서 바로 시작할 수 있다(버튼이 아이콘이라 칸이 좁아도 줄이 밀리지 않는다).
+  // '요약해 새 대화'는 새 대화 버튼의 메뉴로 들어갔다.
+  actions.append(restart, handoff, resume, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
   const subStrip = el('div', 'sub-strip hidden');
   head.append(titleBox, meta, tools);
@@ -589,7 +588,25 @@ function createPane(paneId) {
     );
   });
   enablePaneDrag(pane, head);
-  restart.addEventListener('click', () => startPane(pane));
+  const startBlank = () => {
+    // 답변이 진행 중인 채팅을 실수로 버리지 않게 한 번 묻는다.
+    if (pane.chat && pane.busy && !deck.confirm('응답이 진행 중입니다. 중단하고 새 대화를 시작할까요?')) return;
+    startPane(pane);
+  };
+  restart.addEventListener('click', (e) => {
+    const current = entryOf(paneId);
+    const agent = current ? agentOf(current.agentId) : null;
+    // 진행하던 대화가 있으면 그 내용을 이어받아 새 대화를 열지, 빈 대화로 열지 고른다.
+    if (pane.chat && current && current.conversationId && agent && agent.history) {
+      e.stopPropagation(); // 창의 클릭 처리가 방금 연 메뉴를 닫지 않게
+      showMenu(restart, [
+        { label: '이어서 새 대화', sub: '지금 대화의 내용을 넘겨 요약하고 이어갑니다', onClick: () => carryOver(pane) },
+        { label: '빈 새 대화', onClick: startBlank },
+      ]);
+      return;
+    }
+    startBlank();
+  });
   resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
   carry.addEventListener('click', () => carryOver(pane));
 
