@@ -352,7 +352,7 @@ function createPane(paneId) {
   carry.classList.add('hidden');
   carry.title = '이 대화의 내용을 넘겨 새 대화에서 요약하고 이어갑니다 (대화가 길어져 느려졌을 때)';
   const restart = headButton('restart', '새 대화');
-  restart.title = isChat ? '이 칸에서 새 대화를 시작합니다 (지금 대화를 이어받거나 빈 대화로)' : '새 대화를 시작합니다';
+  restart.title = '새 대화를 시작합니다';
   const subButton = el('button', 'btn ghost small hidden', '하위 에이전트');
   subButton.title = '이 대화가 띄운 하위 에이전트의 대화를 봅니다';
   const viewToggle = headButton(isChat ? 'terminal' : 'chat', isChat ? '터미널' : '채팅');
@@ -360,28 +360,29 @@ function createPane(paneId) {
     ? '같은 대화를 CLI 터미널 화면으로 엽니다 (슬래시 명령 등 터미널 전용 기능이 필요할 때)'
     : '같은 대화를 채팅 화면으로 엽니다';
   const close = el('button', 'pane-close', '×');
-  close.title = '이 칸 닫기';
-  // 머리글: 이름 · 설정 칩(폴더·모델·권한) · 상태와 버튼. 넓으면 한 줄이고,
-  // 칸이 좁으면 설정 칩만 아랫줄로 내려간다(이름과 버튼의 자리는 그대로다).
-  const titleBox = el('div', 'pane-title');
+  close.title = '이 대화(탭) 닫기';
+  // 머리글은 두 줄이다. 윗줄: 이 섹션에 열린 대화들의 탭과 ＋(새 대화). 아랫줄: 설정 칩(폴더·모델·권한)과 상태·버튼.
+  const tabStrip = el('div', 'pane-tabs');
+  const bar = el('div', 'pane-bar');
   const tools = el('div', 'pane-tools');
   const meta = el('div', 'pane-meta');
   meta.append(folder, modelSelect, modeSelect);
   const actions = el('div', 'pane-actions');
   tools.append(status, usageChip, actions);
-  titleBox.append(name, convTitle);
-  // 새 대화는 칸 머리글에서 바로 시작할 수 있다(버튼이 아이콘이라 칸이 좁아도 줄이 밀리지 않는다).
-  // '요약해 새 대화'는 새 대화 버튼의 메뉴로 들어갔다.
-  actions.append(restart, handoff, resume, viewToggle, close);
+  bar.append(meta, tools);
+  // 채팅의 새 대화는 탭 줄의 ＋로 연다. 터미널 칸은 CLI가 끝났을 때 다시 띄울 버튼이 필요해서 남긴다.
+  if (isChat) actions.append(handoff, resume, viewToggle, close);
+  else actions.append(handoff, resume, restart, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
   const subStrip = el('div', 'sub-strip hidden');
-  head.append(titleBox, meta, tools);
+  head.append(tabStrip, bar);
 
   const pane = {
     id: paneId,
     view: entry.view,
     root,
     name,
+    tabStrip,
     folder,
     modeSelect,
     modelSelect,
@@ -588,25 +589,7 @@ function createPane(paneId) {
     );
   });
   enablePaneDrag(pane, head);
-  const startBlank = () => {
-    // 답변이 진행 중인 채팅을 실수로 버리지 않게 한 번 묻는다.
-    if (pane.chat && pane.busy && !deck.confirm('응답이 진행 중입니다. 중단하고 새 대화를 시작할까요?')) return;
-    startPane(pane);
-  };
-  restart.addEventListener('click', (e) => {
-    const current = entryOf(paneId);
-    const agent = current ? agentOf(current.agentId) : null;
-    // 진행하던 대화가 있으면 그 내용을 이어받아 새 대화를 열지, 빈 대화로 열지 고른다.
-    if (pane.chat && current && current.conversationId && agent && agent.history) {
-      e.stopPropagation(); // 창의 클릭 처리가 방금 연 메뉴를 닫지 않게
-      showMenu(restart, [
-        { label: '이어서 새 대화', sub: '지금 대화의 내용을 넘겨 요약하고 이어갑니다', onClick: () => carryOver(pane) },
-        { label: '빈 새 대화', onClick: startBlank },
-      ]);
-      return;
-    }
-    startBlank();
-  });
+  restart.addEventListener('click', () => startPane(pane));
   resume.addEventListener('click', () => startPane(pane, { resumeLatest: true }));
   carry.addEventListener('click', () => carryOver(pane));
 
@@ -736,6 +719,107 @@ function makeLineDivider(top, bottom) {
 }
 
 // 설정의 칸 목록에 화면을 맞춘다: 새 칸 생성, 없어진 칸 정리, 순서와 이름 갱신.
+// ---------- 섹션과 탭 ----------
+// 같은 group의 칸들은 화면의 한 자리(섹션)를 나눠 쓰고, 그중 하나만 보인다. 나머지는 탭으로 남아 뒤에서 계속 돈다.
+const activeTabs = new Map(Object.entries(JSON.parse(localStorage.getItem('activeTabs') || '{}')));
+const groupKey = (entry) => entry.group || entry.id;
+
+function sections() {
+  const list = [];
+  const byKey = new Map();
+  for (const entry of state.config.panes) {
+    const key = groupKey(entry);
+    let section = byKey.get(key);
+    if (!section) {
+      section = { key, members: [] };
+      byKey.set(key, section);
+      list.push(section);
+    }
+    section.members.push(entry);
+  }
+  for (const section of list) {
+    // 선택한 칸이 있는 섹션은 그 칸을 보인다. 아니면 마지막으로 보던 탭.
+    const focused = section.members.find((entry) => entry.id === state.focusedId);
+    section.active = focused || section.members.find((entry) => entry.id === activeTabs.get(section.key)) || section.members[0];
+    activeTabs.set(section.key, section.active.id);
+  }
+  for (const key of [...activeTabs.keys()]) if (!byKey.has(key)) activeTabs.delete(key);
+  const saved = JSON.stringify(Object.fromEntries(activeTabs));
+  if (saved !== localStorage.getItem('activeTabs')) localStorage.setItem('activeTabs', saved);
+  return list;
+}
+
+function renderTabs(section) {
+  const pane = state.panes.get(section.active.id);
+  if (!pane) return;
+  pane.tabStrip.replaceChildren();
+  for (const entry of section.members) {
+    const agent = agentOf(entry.agentId);
+    const member = state.panes.get(entry.id);
+    const tab = el('button', `pane-tab ${entry.id === section.active.id ? 'active' : ''}`);
+    tab.type = 'button';
+    const dot = el('span', `pane-tab-dot ${member && member.busy ? 'busy' : member && member.attention ? 'attention' : ''}`);
+    dot.style.background = agent.color;
+    const title = conversationTitle(entry) || agent.name;
+    const label = el('span', 'pane-tab-label', title);
+    tab.title = `${agent.name} · ${title}`;
+    const shut = el('span', 'pane-tab-close', '×');
+    shut.title = '이 대화(탭) 닫기';
+    shut.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!deck.confirm(`"${paneLabel(entry.id)}" 대화를 닫을까요?\n진행 중인 작업은 중단됩니다. 대화 기록은 남습니다.`)) return;
+      applyConfig(await deck.removePane(entry.id));
+    });
+    tab.append(dot, label, shut);
+    tab.addEventListener('click', () => setFocus(entry.id));
+    pane.tabStrip.append(tab);
+  }
+  const add = el('button', 'pane-tab-add', '+');
+  add.type = 'button';
+  add.title = '이 섹션에 새 대화 열기';
+  add.addEventListener('click', (e) => {
+    e.stopPropagation(); // 창의 클릭 처리가 방금 연 메뉴를 닫지 않게
+    newTab(pane, add);
+  });
+  pane.tabStrip.append(add);
+}
+
+// 지금 보이는 섹션들의 탭 줄만 다시 그린다(대화 이름이나 상태가 바뀌었을 때).
+function refreshTabs() {
+  if (!state.config) return;
+  for (const section of sections()) renderTabs(section);
+}
+
+// ＋: 같은 섹션에 새 대화를 탭으로 연다. 진행하던 대화가 있으면 그 내용을 이어받을지 고른다.
+function newTab(pane, anchor) {
+  const entry = entryOf(pane.id);
+  if (!entry) return;
+  const agent = agentOf(entry.agentId);
+  const open = () => openPane(entry.agentId, entry.cwd, null, { tabOf: entry.id, mode: entry.mode, model: entry.model });
+  if (!(pane.chat && entry.conversationId && agent.history)) {
+    open();
+    return;
+  }
+  showMenu(anchor, [
+    {
+      label: '이어서 새 대화',
+      sub: '지금 대화의 내용을 넘겨받아 새 탭에서 이어갑니다',
+      onClick: async () => {
+        const text = await carryText(pane);
+        if (!text) return;
+        const created = await open();
+        // 새 탭의 채팅 화면이 준비되면 넘겨받을 내용을 첫 메시지로 보낸다.
+        for (let i = 0; i < 50 && created && !(state.panes.get(created) && state.panes.get(created).chat); i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const target = created ? state.panes.get(created) : null;
+        if (target && target.chat) sendToChat(target, text, []);
+      },
+    },
+    { label: '빈 새 대화', onClick: open },
+  ]);
+}
+
 function syncPanes() {
   const entries = state.config.panes;
   const wanted = new Set(entries.map((p) => p.id));
@@ -758,13 +842,26 @@ function syncPanes() {
 
   const row = $('#panes');
   const restores = [...state.panes.values()].filter((pane) => pane.chat).map((pane) => pane.chat.keepScroll());
+  if (!wanted.has(state.focusedId)) state.focusedId = entries.length ? entries[0].id : null;
+  // 화면의 자리는 섹션 단위다. 섹션마다 지금 보이는 탭의 칸만 놓고, 나머지 탭의 칸은 화면에서 떼어 둔다(뒤에서 계속 돈다).
+  const shown = sections();
+  const visible = new Set(shown.map((section) => section.active.id));
+  for (const section of shown) {
+    // 탭을 바꿔도 섹션의 너비가 그대로이게, 보이던 칸의 크기를 넘겨받는다.
+    const active = state.panes.get(section.active.id);
+    const before = section.members.map((entry) => state.panes.get(entry.id)).find((pane) => pane !== active && pane.root.isConnected);
+    if (before && !active.root.isConnected) {
+      active.grow = before.grow;
+      active.root.style.flex = before.root.style.flex;
+    }
+  }
   row.replaceChildren();
-  // 칸이 셋 이상이면 두 줄로 나눈다(윗줄에 절반 올림). 옆으로만 늘어나면 칸이 너무 좁아진다.
-  const perLine = entries.length >= 3 ? Math.ceil(entries.length / 2) : entries.length;
+  // 섹션이 셋 이상이면 두 줄로 나눈다(윗줄에 절반 올림). 옆으로만 늘어나면 칸이 너무 좁아진다.
+  const perLine = shown.length >= 3 ? Math.ceil(shown.length / 2) : shown.length;
   let line = null;
   let previous = null;
-  for (const [index, entry] of entries.entries()) {
-    const pane = state.panes.get(entry.id);
+  for (const [index, section] of shown.entries()) {
+    const pane = state.panes.get(section.active.id);
     if (index % perLine === 0) {
       const next = el('div', 'pane-line');
       next.style.flex = `${paneLineGrow[row.children.length ? 1 : 0]} 1 0`;
@@ -775,6 +872,11 @@ function syncPanes() {
     }
     if (previous) line.append(makeDivider(previous, pane));
     line.append(pane.root);
+    renderTabs(section);
+    previous = pane;
+  }
+  for (const entry of entries) {
+    const pane = state.panes.get(entry.id);
     const agent = agentOf(entry.agentId);
     pane.name.textContent = agent.name;
     pane.name.style.color = agent.color;
@@ -789,14 +891,14 @@ function syncPanes() {
     pane.viewToggle.classList.toggle('hidden', !chatCapable);
     renderModeSelect(pane, agent, entry);
     renderUsageChip(pane);
-    if (!pane.opened) {
+    // 터미널은 화면에 붙어 있을 때 처음 연다(뒤에 있는 탭은 보이게 될 때 연다).
+    if (!pane.opened && visible.has(entry.id)) {
       if (pane.term) {
         pane.term.open(pane.termHost);
         pane.observer.observe(pane.termHost);
       }
       pane.opened = true;
     }
-    previous = pane;
   }
 
   for (const restore of restores) restore();
@@ -975,6 +1077,7 @@ function renderPaneTitle(pane) {
   pane.convTitle.textContent = title;
   pane.convTitle.title = title;
   pane.convTitle.classList.toggle('hidden', !title);
+  refreshTabs();
 }
 
 // ---------- 요약해 새 대화 ----------
@@ -998,9 +1101,10 @@ function conversationDigest(items, agentName) {
   return parts.reverse().join('\n\n');
 }
 
-async function carryOver(pane) {
+// 이 대화에서 새 대화로 넘길 글. 넘길 것이 없으면 알리고 null.
+async function carryText(pane) {
   const entry = entryOf(pane.id);
-  if (!entry || !pane.chat) return;
+  if (!entry || !pane.chat) return null;
   const agent = agentOf(entry.agentId);
   if (!entry.conversationId || !agent.history) {
     toast('넘길 대화가 아직 없습니다.');
@@ -1023,15 +1127,20 @@ async function carryOver(pane) {
   }
   // 이미 넘겨받은 대화를 또 넘길 때 머리글이 겹치지 않게 한다.
   const title = (conversationTitle(entry) || '이전 대화').replace(/^\[이전 대화에서 이어가기: (.*)\]$/, '$1').slice(0, 80);
-  await startPane(pane); // 같은 칸, 같은 폴더에서 새 대화
-  sendToChat(
-    pane,
+  return (
     `[이전 대화에서 이어가기: ${title}]\n\n` +
-      '아래는 방금까지 진행하던 이전 대화의 기록이야. 오래된 부분과 도구 실행 내용은 빠져 있어.\n' +
-      '목표, 정한 것, 지금까지 한 일, 남은 일을 간단히 요약해 줘. 다른 작업은 아직 하지 말고, 요약한 뒤 내 다음 요청을 기다려 줘.\n\n' +
-      `-----\n${digest}\n-----`,
-    [],
+    '아래는 방금까지 진행하던 이전 대화의 기록이야. 오래된 부분과 도구 실행 내용은 빠져 있어.\n' +
+    '목표, 정한 것, 지금까지 한 일, 남은 일을 간단히 요약해 줘. 다른 작업은 아직 하지 말고, 요약한 뒤 내 다음 요청을 기다려 줘.\n\n' +
+    `-----\n${digest}\n-----`
   );
+}
+
+// 같은 칸에서 새 대화를 열고 이전 대화의 내용을 넘긴다(메뉴의 '요약해 새 대화로 열기').
+async function carryOver(pane) {
+  const text = await carryText(pane);
+  if (!text) return;
+  await startPane(pane); // 같은 칸, 같은 폴더에서 새 대화
+  sendToChat(pane, text, []);
 }
 
 // options.resumeId: 그 대화를 이어 연다. options.resumeLatest: 최근 대화를 이어 연다. 없으면 새 대화.
@@ -1091,6 +1200,8 @@ async function startPane(pane, options = {}) {
 function setFocus(paneId) {
   if (state.focusedId === paneId || !state.panes.has(paneId)) return;
   state.focusedId = paneId;
+  // 뒤에 있던 탭을 골랐으면 그 탭을 앞으로 꺼낸다.
+  if (!state.panes.get(paneId).root.isConnected) syncPanes();
   for (const [id, pane] of state.panes) pane.root.classList.toggle('focused', id === paneId);
   // 대상을 여러 개 골라 둔 게 아니면, 선택한 칸이 곧 보낼 대상이다.
   if (state.targets.size <= 1) {
@@ -1127,19 +1238,21 @@ function changeFolder(pane, anchor) {
 }
 
 // 새 칸을 연다. resumeId가 있으면 그 대화를 이어 연다.
-async function openPane(agentId, cwd, resumeId) {
+// tab: { tabOf, mode, model } — 그 칸과 같은 섹션에 탭으로 연다. 연 칸의 id를 돌려준다.
+async function openPane(agentId, cwd, resumeId, tab) {
   let result;
   try {
-    result = await deck.addPane({ agentId, cwd });
+    result = await deck.addPane({ agentId, cwd, ...(tab || {}) });
   } catch (error) {
     toast(errorText(error));
-    return;
+    return null;
   }
   if (resumeId) state.pendingResume.set(result.paneId, resumeId);
   applyConfig(result.config);
   setFocus(result.paneId);
   state.targets = new Set([result.paneId]);
   renderTargets();
+  return result.paneId;
 }
 
 // ---------- 상단 메뉴바 ----------
@@ -2010,6 +2123,8 @@ function setPaneState(pane, patch) {
   const pendingResult = pane.waitingTasks && pane.waitingTasks.size > 0;
   const held = pane.heldTasks && pane.heldTasks.size > 0;
   pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? waiting : held ? '사용량 멈춤' : pendingResult ? '결과 대기' : '';
+  // 뒤에 있는 탭의 상태도 탭의 점으로 보인다.
+  if ('busy' in patch || 'attention' in patch) refreshTabs();
 }
 
 // 알림에 넣을 답변 앞부분: 마크다운 기호와 코드 블록을 걷어 내고 몇 줄만 남긴다.

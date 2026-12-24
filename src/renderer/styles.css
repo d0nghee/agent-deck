@@ -3419,3 +3419,159 @@ body {
     flex: 1 1 100%;
   }
 }
+
+/* 섹션 머리글: 윗줄은 대화 탭과 ＋, 아랫줄은 설정 칩과 상태·버튼 */
+.pane-head {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 0;
+  row-gap: 0;
+  min-height: 0;
+  padding: 0;
+  background: var(--panel);
+}
+
+.pane-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 5px 6px 4px;
+  overflow: hidden;
+}
+
+.pane-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+  min-width: 56px;
+  max-width: 240px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.pane-tab:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.pane-tab.active {
+  background: var(--tab-active, #303030);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.pane-tab-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.pane-tab-dot.busy {
+  animation: tab-pulse 1.2s ease-in-out infinite;
+}
+
+.pane-tab-dot.attention {
+  box-shadow: 0 0 0 2px var(--warn);
+}
+
+@keyframes tab-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.pane-tab-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane-tab-close {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  line-height: 15px;
+  text-align: center;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  opacity: 0;
+}
+
+.pane-tab:hover .pane-tab-close,
+.pane-tab.active .pane-tab-close {
+  opacity: 1;
+}
+
+.pane-tab-close:hover {
+  background: var(--line-strong);
+  color: var(--text);
+}
+
+.pane-tab-add {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-left: 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pane-tab-add:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.pane-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 6px 4px 10px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+.pane-bar .pane-meta {
+  order: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.pane.focused .pane-head {
+  box-shadow: none;
+}
+
+.pane.focused .pane-tab.active {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+@container (max-width: 640px) {
+  .pane-head {
+    flex-wrap: nowrap;
+  }
+
+  .pane-bar .pane-meta {
+    flex: 0 1 auto;
+  }
+}

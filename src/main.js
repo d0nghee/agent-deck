@@ -233,6 +233,8 @@ function cleanPanes(list, agents) {
       // 예전 설정의 sandbox(Codex 허용 범위)는 mode로 옮긴다. 그 CLI에 없는 값은 기본값이 된다.
       mode: modes.normalize(agent.command, item.mode !== undefined ? item.mode : item.sandbox),
       model: models.normalize(agent, item.model),
+      // 같은 값을 가진 칸들은 화면에서 한 자리(섹션)에 탭으로 겹쳐 보인다.
+      group: typeof item.group === 'string' ? item.group.slice(0, 40) : '',
     });
   }
   return result;
@@ -344,7 +346,7 @@ function closeChat(paneId) {
 }
 
 // 칸을 하나 더한다. 화면의 ＋와 협업(새 칸에서 검수)이 함께 쓴다.
-function addPane(agentId, cwd, mode) {
+function addPane(agentId, cwd, mode, tab) {
   const agent = config.agents.find((a) => a.id === agentId);
   if (!agent) throw new Error('에이전트를 찾을 수 없습니다.');
   if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
@@ -357,8 +359,22 @@ function addPane(agentId, cwd, mode) {
     // 검토 버튼이 여는 칸은 사용자가 버튼에서 고른 권한으로 연다. 그 밖에는 그 CLI의 기본 모드다.
     mode: modes.normalize(agent.command, mode),
     model: '',
+    group: '',
   };
-  config.panes.push(pane);
+  // tab: { of, model } — 그 칸과 같은 섹션에 탭으로 연다. 섹션의 마지막 탭 바로 뒤에 둔다.
+  const sibling = tab && tab.of ? config.panes.find((p) => p.id === tab.of) : null;
+  if (sibling) {
+    if (!sibling.group) sibling.group = sibling.id;
+    pane.group = sibling.group;
+    if (sibling.agentId === agentId) pane.model = models.normalize(agent, tab.model);
+    let last = config.panes.indexOf(sibling);
+    config.panes.forEach((p, index) => {
+      if (p.group === sibling.group) last = index;
+    });
+    config.panes.splice(last + 1, 0, pane);
+  } else {
+    config.panes.push(pane);
+  }
   rememberFolder(cwd);
   saveConfig();
   return pane;
@@ -605,8 +621,8 @@ function registerIpc() {
     return fileLinks.open(pane.cwd, raw, Boolean(reveal), shell);
   });
 
-  ipcMain.handle('pane:add', (_e, { agentId, cwd }) => {
-    const pane = addPane(agentId, cwd);
+  ipcMain.handle('pane:add', (_e, { agentId, cwd, tabOf, mode, model }) => {
+    const pane = addPane(agentId, cwd, tabOf ? mode : undefined, tabOf ? { of: String(tabOf), model } : null);
     return { config, paneId: pane.id };
   });
 
@@ -621,9 +637,12 @@ function registerIpc() {
   // 칸의 순서를 바꾼다: paneId 칸을 beforeId 칸 앞으로 옮긴다(beforeId가 없으면 맨 끝).
   ipcMain.handle('pane:move', (_e, { paneId, beforeId }) => {
     const pane = findPane(paneId);
-    const rest = config.panes.filter((p) => p.id !== paneId);
-    const index = rest.findIndex((p) => p.id === beforeId);
-    rest.splice(index < 0 ? rest.length : index, 0, pane);
+    // 탭으로 묶인 칸들은 함께 옮긴다. 놓는 자리도 그 섹션의 첫 탭 앞으로 맞춘다.
+    const moving = pane.group ? config.panes.filter((p) => p.group === pane.group) : [pane];
+    const rest = config.panes.filter((p) => !moving.includes(p));
+    const before = rest.find((p) => p.id === beforeId);
+    const index = before ? rest.findIndex((p) => p === before || (before.group && p.group === before.group)) : -1;
+    rest.splice(index < 0 ? rest.length : index, 0, ...moving);
     config.panes = rest;
     saveConfig();
     return config;
