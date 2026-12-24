@@ -361,22 +361,22 @@ function createPane(paneId) {
     : '같은 대화를 채팅 화면으로 엽니다';
   const close = el('button', 'pane-close', '×');
   close.title = '이 칸 닫기';
-  // 머리글은 늘 두 줄이다. 윗줄: 에이전트·대화 이름과 상태·버튼, 아랫줄: 폴더·모델·권한.
-  // 칸이 좁아져도 줄이 밀리지 않고, 대화 이름만 줄어든다.
+  // 머리글: 이름 · 설정 칩(폴더·모델·권한) · 상태와 버튼. 넓으면 한 줄이고,
+  // 칸이 좁으면 설정 칩만 아랫줄로 내려간다(이름과 버튼의 자리는 그대로다).
   const titleBox = el('div', 'pane-title');
   const tools = el('div', 'pane-tools');
   const meta = el('div', 'pane-meta');
   meta.append(folder, modelSelect, modeSelect);
   const actions = el('div', 'pane-actions');
   tools.append(status, usageChip, actions);
-  titleBox.append(name, convTitle, tools);
+  titleBox.append(name, convTitle);
   // 채팅 칸에는 '새로 시작'을 두지 않는다(칸이 좁아지면 줄이 밀린다). ＋ 메뉴의 '새 대화 시작'으로 한다.
   // 터미널 칸은 CLI가 끝났을 때 다시 띄울 버튼이 필요해서 남긴다.
   if (isChat) actions.append(handoff, resume, carry, viewToggle, close);
   else actions.append(handoff, resume, carry, restart, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
   const subStrip = el('div', 'sub-strip hidden');
-  head.append(titleBox, meta);
+  head.append(titleBox, meta, tools);
 
   const pane = {
     id: paneId,

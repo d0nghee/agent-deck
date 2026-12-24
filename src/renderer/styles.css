@@ -3265,33 +3265,100 @@ body {
   border-radius: 10px;
 }
 
-/* 칸 머리글: 늘 두 줄. 윗줄은 이름과 상태·버튼, 아랫줄은 폴더·모델·권한 */
+/* 칸 머리글: 이름 · 설정 칩(폴더·모델·권한) · 상태와 버튼.
+   넓으면 한 줄, 칸이 좁으면 설정 칩만 아랫줄로 내려간다. */
+.pane {
+  container-type: inline-size;
+}
+
 .pane-head {
-  flex-direction: column;
-  align-items: stretch;
+  flex-direction: row;
+  align-items: center;
   flex-wrap: nowrap;
-  gap: 1px;
-  row-gap: 1px;
-  padding: 4px 6px 3px 10px;
+  gap: 10px;
+  row-gap: 4px;
+  min-height: 36px;
+  padding: 5px 6px 5px 12px;
 }
 
 .pane-title {
-  flex: none;
+  flex: 0 1 auto;
   flex-wrap: nowrap;
   gap: 8px;
-  min-height: 24px;
+  min-width: 0;
 }
 
 .pane-name {
   flex: none;
-  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.pane-name::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .pane-conv {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: none;
+  max-width: 340px;
   font-size: 12.5px;
+  color: var(--muted);
+  opacity: 1;
+}
+
+.pane-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-width: 0;
+}
+
+/* 설정 칩: 폴더(버튼)와 모델·권한(선택 상자)을 같은 모양으로 */
+.pane-meta .pane-folder,
+.pane-meta .pane-mode {
+  flex: 0 1 auto;
+  height: 22px;
+  min-width: 0;
+  max-width: 170px;
+  padding: 0 20px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: #202020;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none' stroke='%238c8c8c' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4 5 6.5 7.5 4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  color: #bdbdbd;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  field-sizing: content;
+  outline: 0;
+}
+
+.pane-meta .pane-folder::after {
+  content: none;
+}
+
+.pane-meta .pane-folder:hover,
+.pane-meta .pane-mode:hover,
+.pane-meta .pane-mode:focus-visible {
+  border-color: var(--line-strong);
+  background-color: var(--panel-2);
+  color: var(--text);
 }
 
 .pane-tools {
@@ -3316,15 +3383,15 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 22px;
+  width: 26px;
+  height: 24px;
   padding: 0;
   border-radius: 6px;
 }
 
 .pane-close {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   color: var(--muted);
 }
@@ -3334,27 +3401,21 @@ body {
   color: var(--text);
 }
 
-.pane-meta {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  margin-left: -4px;
-  overflow: hidden;
-}
+@container (max-width: 640px) {
+  .pane-head {
+    flex-wrap: wrap;
+  }
 
-.pane-meta .pane-folder {
-  flex: 0 1 auto;
-  min-width: 40px;
-  font-size: 11.5px;
-}
+  .pane-title {
+    flex: 1 1 0;
+  }
 
-.pane-meta .pane-mode {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 150px;
-  font-size: 11.5px;
-  padding: 1px 2px;
-  border-radius: 5px;
-  color: var(--muted);
+  .pane-conv {
+    max-width: none;
+  }
+
+  .pane-meta {
+    order: 3;
+    flex: 1 1 100%;
+  }
 }
