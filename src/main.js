@@ -212,6 +212,19 @@ function cleanPins(list, agents) {
   return result.slice(0, MAX_PINS);
 }
 
+const isHexColor = (value) => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
+const cleanTheme = (value) => (typeof value === 'string' && /^[a-z-]{1,20}$/.test(value) ? value : '');
+const DEFAULT_BAR = { bg: '#171717', color: '#1c1c1c', symbol: '#b4b4b4' };
+
+function cleanThemeBar(raw) {
+  const bar = raw && typeof raw === 'object' ? raw : {};
+  return {
+    bg: isHexColor(bar.bg) ? bar.bg : DEFAULT_BAR.bg,
+    color: isHexColor(bar.color) ? bar.color : DEFAULT_BAR.color,
+    symbol: isHexColor(bar.symbol) ? bar.symbol : DEFAULT_BAR.symbol,
+  };
+}
+
 function cleanPanes(list, agents) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
@@ -317,6 +330,9 @@ function loadConfig() {
     titles: cleanTitles(raw.titles),
     // 화면 확대 비율(Ctrl +/-로 조절)
     zoom: clampZoom(raw.zoom),
+    // 색상 테마의 이름과, 다음 실행 때 창을 처음 그릴 색(바탕·제목 줄·창 버튼).
+    theme: cleanTheme(raw.theme),
+    themeBar: cleanThemeBar(raw.themeBar),
   };
 }
 
@@ -1080,14 +1096,14 @@ function createWindow() {
     height: 920,
     minWidth: 980,
     minHeight: 600,
-    backgroundColor: '#171717',
+    backgroundColor: config.themeBar.bg,
     title: 'Agent Deck',
     icon: ICON_PATH,
     autoHideMenuBar: true,
     // Windows 기본 제목 표시줄을 숨기고 앱의 메뉴 줄을 창 맨 윗줄로 쓴다. 창 버튼만 그 위에 겹쳐 그린다.
     // macOS도 같은 방식이다. 신호등 버튼은 왼쪽에 남고, 메뉴 줄은 그 오른쪽부터 시작한다(CSS가 자리를 비운다).
     ...(process.platform === 'win32'
-      ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#1c1c1c', symbolColor: '#b4b4b4', height: 32 } }
+      ? { titleBarStyle: 'hidden', titleBarOverlay: { color: config.themeBar.color, symbolColor: config.themeBar.symbol, height: 32 } }
       : process.platform === 'darwin'
         ? { titleBarStyle: 'hidden', titleBarOverlay: true }
         : {}),
@@ -1108,6 +1124,18 @@ function createWindow() {
     send('zoom:changed', config.zoom);
   };
   win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(config.zoom));
+  // 색상 테마: 색은 화면(CSS)이 정하고, 여기서는 이름과 창 테두리 색만 받아 저장한다.
+  ipcMain.removeHandler('theme:set');
+  ipcMain.handle('theme:set', (_e, { id, bar }) => {
+    config.theme = cleanTheme(id);
+    config.themeBar = cleanThemeBar(bar);
+    saveConfig();
+    if (process.platform === 'win32' && !win.isDestroyed()) {
+      win.setTitleBarOverlay({ color: config.themeBar.color, symbolColor: config.themeBar.symbol, height: 32 });
+    }
+    if (!win.isDestroyed()) win.setBackgroundColor(config.themeBar.bg);
+    return config.theme;
+  });
   ipcMain.removeHandler('zoom:step');
   ipcMain.handle('zoom:step', (_e, step) => applyZoom(step === 0 ? 1 : config.zoom + (step > 0 ? 0.1 : -0.1)));
   win.webContents.on('will-navigate', (e) => e.preventDefault());

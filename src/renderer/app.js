@@ -218,6 +218,60 @@ function closeMenu() {
 }
 
 // items: [{ label, sub, onClick }] 또는 구분선을 뜻하는 null. onClick이 없으면 정보만 보여 주는 줄이다.
+// ---------- 색상 테마 ----------
+// 색 자체는 styles.css의 :root[data-theme]가 정한다. 여기서는 이름을 고르고 저장한다.
+const THEMES = [
+  { id: '', label: '그래파이트' },
+  { id: 'midnight', label: '미드나이트' },
+  { id: 'forest', label: '포레스트' },
+  { id: 'plum', label: '플럼' },
+  { id: 'mocha', label: '모카' },
+  { id: 'nord', label: '노드' },
+  { id: 'light', label: '라이트' },
+];
+
+const cssColor = (name) => {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : '';
+};
+
+function termTheme() {
+  const background = cssColor('--deep') || '#111111';
+  const foreground = cssColor('--text') || '#e6e6e6';
+  return { background, foreground, cursor: foreground, selectionBackground: cssColor('--line-strong') || undefined };
+}
+
+// save: 고른 테마를 설정에 남기고 창 테두리(제목 줄·창 버튼) 색도 맞춘다.
+function applyTheme(id, save) {
+  const theme = THEMES.find((item) => item.id === id) || THEMES[0];
+  if (theme.id) document.documentElement.dataset.theme = theme.id;
+  else delete document.documentElement.dataset.theme;
+  const light = theme.id === 'light';
+  $('#hljs-dark').disabled = light;
+  $('#hljs-light').disabled = !light;
+  for (const pane of state.panes.values()) if (pane.term) pane.term.options.theme = termTheme();
+  if (save) {
+    deck
+      .setTheme({ id: theme.id, bar: { bg: cssColor('--bg'), color: cssColor('--panel'), symbol: cssColor('--muted') } })
+      .then((saved) => {
+        if (state.config) state.config.theme = saved;
+      })
+      .catch((error) => toast(errorText(error)));
+  }
+}
+
+function showThemes(anchor) {
+  const current = document.documentElement.dataset.theme || '';
+  showMenu(
+    anchor,
+    THEMES.map((theme) => ({
+      label: `${theme.id === current ? '●' : '○'}  ${theme.label}`,
+      swatch: theme.id,
+      onClick: () => applyTheme(theme.id, true),
+    })),
+  );
+}
+
 function showMenu(anchor, items) {
   const menu = $('#menu');
   menu.replaceChildren();
@@ -235,6 +289,13 @@ function showMenu(anchor, items) {
       text.append(sub);
     }
     button.append(text);
+    if (item.swatch !== undefined) {
+      // 테마의 바탕색과 강조색을 반씩 보여 준다(그 테마의 변수를 견본 안에서만 적용한다).
+      const swatch = el('span', 'theme-swatch');
+      if (item.swatch) swatch.dataset.theme = item.swatch;
+      swatch.dataset.swatch = '1';
+      button.prepend(swatch);
+    }
     if (item.key) button.append(el('span', 'menu-key', item.key));
     button.addEventListener('click', (e) => {
       if (!item.onClick) {
@@ -473,7 +534,7 @@ function createPane(paneId) {
       scrollback: 5000,
       cursorBlink: true,
       allowProposedApi: true,
-      theme: { background: '#111111', foreground: '#e6e6e6', cursor: '#e6e6e6' },
+      theme: termTheme(),
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -1317,6 +1378,8 @@ function menuItems(name, anchor) {
       { label: '글자 크게', key: 'Ctrl +', onClick: () => deck.zoomStep(1) },
       { label: '글자 작게', key: 'Ctrl -', onClick: () => deck.zoomStep(-1) },
       { label: '글자 크기 원래대로', key: 'Ctrl 0', onClick: () => deck.zoomStep(0) },
+      null,
+      { label: '색상 테마', key: '▸', onClick: () => setTimeout(() => showThemes(document.querySelector('.menubar-item[data-menu="view"]') || $('#menubar')), 0) },
       null,
       { label: pane && pane.chat ? '선택한 칸을 터미널 화면으로' : '선택한 칸을 채팅 화면으로', onClick: toggleFocusedView },
     ];
@@ -3389,6 +3452,7 @@ async function init() {
   // 맨 윗줄(메뉴 줄)은 글자 크기를 바꿔도 같은 크기로 보이게, 확대 배율을 거꾸로 적용한다.
   const keepTitleBarSize = (zoom) => document.documentElement.style.setProperty('--app-zoom', String(zoom || 1));
   keepTitleBarSize(state.config.zoom);
+  applyTheme(state.config.theme || '', false);
   deck.onZoomChanged((zoom) => {
     keepTitleBarSize(zoom);
     toast(`글자 크기 ${Math.round(zoom * 100)}%`, 1200);

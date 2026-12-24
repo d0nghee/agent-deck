@@ -59,8 +59,8 @@ body {
 }
 
 .btn:hover {
-  border-color: #414141;
-  background: #2b2b2b;
+  border-color: var(--line-strong);
+  background: var(--panel-2);
 }
 
 .btn.ghost {
@@ -70,7 +70,7 @@ body {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #0d1220;
+  color: var(--on-accent);
   font-weight: 600;
 }
 
@@ -199,7 +199,7 @@ body {
 }
 
 .h-row.open {
-  background: #2b2b2b;
+  background: var(--panel-2);
 }
 
 .h-row.plain {
@@ -251,7 +251,7 @@ body {
 }
 
 #session-list li.active {
-  background: #2b2b2b;
+  background: var(--panel-2);
 }
 
 #session-list .s-name {
@@ -731,7 +731,7 @@ body.pane-dragging * {
   min-width: 200px;
   max-width: 420px;
   background: var(--panel-2);
-  border: 1px solid #414141;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   padding: 4px;
   z-index: 15;
@@ -754,7 +754,7 @@ body.pane-dragging * {
 }
 
 .menu-item:hover {
-  background: #313131;
+  background: var(--line);
 }
 
 .menu-sep {
@@ -788,7 +788,7 @@ body.pane-dragging * {
   flex: 1;
   min-height: 0;
   padding: 6px 0 4px 8px;
-  background: #111111;
+  background: var(--deep);
   overflow: hidden;
 }
 
@@ -1211,7 +1211,7 @@ body.pane-dragging * {
 .target.selected {
   color: var(--text);
   border-color: var(--accent);
-  background: rgba(108, 156, 255, 0.14);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
 .target.all {
@@ -1223,7 +1223,7 @@ body.pane-dragging * {
   resize: none;
   min-height: 70px;
   max-height: 220px;
-  background: #111111;
+  background: var(--deep);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -1357,14 +1357,14 @@ body.pane-dragging * {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #393939;
+  background: var(--line-strong);
   border-radius: 5px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #4f4f4f;
+  background: var(--line-strong);
   background-clip: content-box;
 }
 
@@ -1438,7 +1438,7 @@ body.pane-dragging * {
   margin: 0;
   overflow: auto;
   padding: 12px 14px;
-  background: #111111;
+  background: var(--deep);
   font: 12px/1.5 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
   white-space: pre;
   tab-size: 4;
@@ -1497,7 +1497,7 @@ body.pane-dragging * {
 }
 
 .agent-row input[type='text'] {
-  background: #111111;
+  background: var(--deep);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -1508,7 +1508,7 @@ body.pane-dragging * {
 }
 
 .agent-row select {
-  background: #111111;
+  background: var(--deep);
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -1550,8 +1550,8 @@ body.pane-dragging * {
   left: 50%;
   bottom: 120px;
   transform: translateX(-50%);
-  background: #2f2f2f;
-  border: 1px solid #414141;
+  background: var(--line);
+  border: 1px solid var(--line-strong);
   padding: 8px 14px;
   border-radius: 8px;
   z-index: 30;
@@ -1672,8 +1672,8 @@ body.pane-dragging * {
   max-width: 78%;
   padding: 10px 15px;
   border-radius: 18px 18px 5px 18px;
-  background: linear-gradient(135deg, #404040, #343434);
-  border: 1px solid #494949;
+  background: linear-gradient(135deg, var(--line-strong), var(--line));
+  border: 1px solid var(--line-strong);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
   white-space: pre-wrap;
   word-break: break-word;
@@ -1772,7 +1772,7 @@ body.pane-dragging * {
 }
 
 .md strong {
-  color: #f1f4f9;
+  color: var(--text);
   font-weight: 650;
 }
 
@@ -1792,8 +1792,8 @@ body.pane-dragging * {
 .md code {
   font-family: 'Cascadia Mono', Consolas, Menlo, 'Malgun Gothic', 'Apple SD Gothic Neo', monospace;
   font-size: 12.5px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 6%, transparent);
   border-radius: 5px;
   padding: 1px 6px;
 }
@@ -1802,7 +1802,7 @@ body.pane-dragging * {
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: hidden;
-  background: #0f0f0f;
+  background: var(--deep);
 }
 
 .code-bar {
@@ -1810,7 +1810,7 @@ body.pane-dragging * {
   align-items: center;
   justify-content: space-between;
   padding: 5px 8px 5px 12px;
-  background: #1a1a1a;
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 
@@ -1860,10 +1860,10 @@ body.pane-dragging * {
 
 .md blockquote {
   border-left: 3px solid var(--agent);
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
   border-radius: 0 8px 8px 0;
   padding: 8px 14px;
-  color: #c3c9d4;
+  color: var(--text-2);
 }
 
 .md blockquote > :last-child {
@@ -1894,13 +1894,13 @@ body.pane-dragging * {
 }
 
 .md th {
-  background: #1f1f1f;
+  background: var(--panel);
   font-weight: 600;
-  color: #c9cfda;
+  color: var(--text-2);
 }
 
 .md tbody tr:nth-child(even) td {
-  background: rgba(255, 255, 255, 0.02);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
 }
 
 .md hr {
@@ -1913,7 +1913,7 @@ body.pane-dragging * {
 .tool {
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #1c1c1c;
+  background: var(--panel);
   font-size: 13px;
   overflow: hidden;
   transition: border-color 0.15s;
@@ -1924,7 +1924,7 @@ body.pane-dragging * {
 }
 
 .tool:hover {
-  border-color: #404040;
+  border-color: var(--line-strong);
 }
 
 .tool summary {
@@ -1950,8 +1950,8 @@ body.pane-dragging * {
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.06);
-  color: #b9c0cc;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
   flex: none;
 }
 
@@ -2009,7 +2009,7 @@ body.pane-dragging * {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.15);
+  border: 2px solid color-mix(in srgb, var(--text) 15%, transparent);
   border-top-color: var(--warn);
   animation: chat-spin 0.8s linear infinite;
 }
@@ -2025,11 +2025,11 @@ body.pane-dragging * {
   word-break: break-all;
   max-height: 320px;
   overflow: auto;
-  color: #c3c9d4;
+  color: var(--text-2);
 }
 
 .tool-output {
-  background: #0f0f0f;
+  background: var(--deep);
 }
 
 /* 허용 질문 */
@@ -2079,7 +2079,7 @@ body.pane-dragging * {
   border-radius: 8px;
   margin-top: 8px;
   max-height: 200px;
-  background: #0f0f0f;
+  background: var(--deep);
 }
 
 .perm-actions {
@@ -2332,7 +2332,7 @@ body.pane-dragging * {
   border-radius: 8px;
   border: 1px solid var(--line);
   overflow: hidden;
-  background: #111111;
+  background: var(--deep);
 }
 
 .attachment img {
@@ -2387,7 +2387,7 @@ body.pane-dragging * {
 
 .chat-working-time {
   font-variant-numeric: tabular-nums;
-  color: #6f7785;
+  color: var(--muted);
 }
 
 .pane-usage {
@@ -2405,7 +2405,7 @@ body.pane-dragging * {
 
 .pane-usage:hover {
   color: var(--text);
-  border-color: #414141;
+  border-color: var(--line-strong);
 }
 
 .pane-usage.warn,
@@ -2448,7 +2448,7 @@ body.pane-dragging * {
 }
 
 .ring-track {
-  stroke: rgba(255, 255, 255, 0.13);
+  stroke: color-mix(in srgb, var(--text) 13%, transparent);
 }
 
 .ring-fill {
@@ -2482,7 +2482,7 @@ body.pane-dragging * {
   z-index: 45;
   width: 300px;
   background: var(--panel-2);
-  border: 1px solid #414141;
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
   padding: 14px 16px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -2517,7 +2517,7 @@ body.pane-dragging * {
 .usage-bar {
   height: 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
   overflow: hidden;
   color: var(--accent);
 }
@@ -2583,7 +2583,7 @@ body.pane-dragging * {
 }
 
 .h-row.dim .h-title {
-  color: #a9b0bc;
+  color: var(--text-2);
 }
 
 .h-group-toggle {
@@ -2719,7 +2719,7 @@ body.pane-dragging * {
   width: 100%;
   border: 0;
   background: transparent;
-  color: #b4bbc7;
+  color: var(--text-2);
   font: inherit;
   font-size: 11.5px;
   text-align: left;
@@ -2763,7 +2763,7 @@ body.pane-dragging * {
   padding-right: calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) * var(--app-zoom, 1) + 8px);
   /* 글자 크기(확대 배율)의 영향을 받지 않게 거꾸로 확대한다. */
   zoom: calc(1 / var(--app-zoom, 1));
-  background: #121212;
+  background: var(--deep);
   border-bottom: 1px solid var(--line);
   /* 메뉴 줄의 빈 곳을 잡고 창을 옮긴다. */
   -webkit-app-region: drag;
@@ -2778,7 +2778,7 @@ body.pane-dragging * {
 .menubar-item {
   border: 0;
   background: transparent;
-  color: #c3c9d4;
+  color: var(--text-2);
   font: inherit;
   font-size: 12.5px;
   padding: 4px 10px;
@@ -2821,13 +2821,13 @@ body.pane-dragging * {
 .tool-group {
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: #1c1c1c;
+  background: var(--panel);
   font-size: 13px;
   overflow: hidden;
 }
 
 .tool-group:hover {
-  border-color: #404040;
+  border-color: var(--line-strong);
 }
 
 .tool-group > summary {
@@ -2857,7 +2857,7 @@ body.pane-dragging * {
   gap: 6px;
   padding: 8px;
   border-top: 1px solid var(--line);
-  background: #161616;
+  background: var(--bg);
 }
 
 .tool-group-body .tool + .tool {
@@ -2914,7 +2914,7 @@ body.pane-dragging * {
 }
 
 .h-pin:hover {
-  background: #313131;
+  background: var(--line);
   color: var(--text);
 }
 
@@ -2952,8 +2952,12 @@ body.pane-dragging * {
   --line: #2c2c2c;
   --line-strong: #3a3a3a;
   --text: #e6e6e6;
+  --text-2: #bdbdbd;
   --muted: #8c8c8c;
   --accent: #8fb0ff;
+  --deep: #111111;
+  --on-accent: #171717;
+  --tab-active: #303030;
 }
 
 html,
@@ -3030,11 +3034,11 @@ body {
 }
 
 .h-row:hover {
-  background: #222;
+  background: var(--panel);
 }
 
 .h-row.open {
-  background: #2a2a2a;
+  background: var(--panel-2);
   border-color: var(--line-strong);
 }
 
@@ -3065,7 +3069,7 @@ body {
 .btn.primary {
   background: var(--text);
   border-color: var(--text);
-  color: #171717;
+  color: var(--on-accent);
 }
 
 .btn.active {
@@ -3085,7 +3089,7 @@ body {
 }
 
 .pane.focused .pane-head {
-  box-shadow: inset 0 -1px 0 #d0d0d0;
+  box-shadow: inset 0 -1px 0 var(--text-2);
 }
 
 .pane-head .btn {
@@ -3113,7 +3117,7 @@ body {
 
 /* 대화 */
 .bubble {
-  background: #262626;
+  background: var(--panel-2);
   border: 1px solid var(--line);
   box-shadow: none;
   border-radius: 14px;
@@ -3132,7 +3136,7 @@ body {
   padding: 6px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: #1f1f1f;
+  background: var(--panel);
 }
 
 .composer-row:focus-within {
@@ -3235,14 +3239,14 @@ body {
   width: 44px;
   height: 3px;
   border-radius: 2px;
-  background: #333;
+  background: var(--line);
   overflow: hidden;
 }
 
 .status-meter-fill {
   display: block;
   height: 100%;
-  background: #bdbdbd;
+  background: var(--text-2);
 }
 
 .status-meter.warn .status-meter-fill {
@@ -3260,7 +3264,7 @@ body {
 /* 떠 있는 것들 */
 .menu,
 .usage-pop {
-  background: #212121;
+  background: var(--panel);
   border-color: var(--line-strong);
   border-radius: 10px;
 }
@@ -3331,11 +3335,11 @@ body {
   padding: 0 20px 0 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background-color: #202020;
+  background-color: var(--panel);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none' stroke='%238c8c8c' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4 5 6.5 7.5 4'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 6px center;
-  color: #bdbdbd;
+  color: var(--text-2);
   font: inherit;
   font-size: 11.5px;
   line-height: 20px;
@@ -3465,7 +3469,7 @@ body {
 }
 
 .pane-tab.active {
-  background: var(--tab-active, #303030);
+  background: var(--tab-active, var(--line));
   color: var(--text);
   font-weight: 600;
 }
@@ -3574,4 +3578,114 @@ body {
   .pane-bar .pane-meta {
     flex: 0 1 auto;
   }
+}
+
+/* ---------- 색상 테마 (보기 → 색상 테마) ----------
+   기본은 그래파이트(위의 :root). 아래는 같은 변수만 바꾼다. */
+[data-theme='midnight'] {
+  --bg: #131722;
+  --panel: #181d2a;
+  --panel-2: #212838;
+  --line: #2a3245;
+  --line-strong: #3b4762;
+  --text: #dfe3ea;
+  --text-2: #b9c0cc;
+  --muted: #8b93a1;
+  --accent: #6c9cff;
+  --deep: #0e111a;
+  --tab-active: #2a3245;
+}
+
+[data-theme='forest'] {
+  --bg: #121915;
+  --panel: #17201b;
+  --panel-2: #1f2b24;
+  --line: #28372f;
+  --line-strong: #3a4e43;
+  --text: #dfe8e1;
+  --text-2: #b7c4ba;
+  --muted: #85958a;
+  --accent: #6fcf97;
+  --deep: #0d1310;
+  --tab-active: #28372f;
+}
+
+[data-theme='plum'] {
+  --bg: #18141e;
+  --panel: #1e1926;
+  --panel-2: #282132;
+  --line: #332b40;
+  --line-strong: #483d5a;
+  --text: #e7e2ef;
+  --text-2: #c3bace;
+  --muted: #9287a2;
+  --accent: #b79cf0;
+  --deep: #120f17;
+  --tab-active: #332b40;
+}
+
+[data-theme='mocha'] {
+  --bg: #1a1613;
+  --panel: #211c18;
+  --panel-2: #2b2520;
+  --line: #383029;
+  --line-strong: #4d4238;
+  --text: #ece4db;
+  --text-2: #cbbfb2;
+  --muted: #9b8e81;
+  --accent: #e0a36b;
+  --deep: #13100d;
+  --tab-active: #383029;
+}
+
+[data-theme='nord'] {
+  --bg: #2b303b;
+  --panel: #303644;
+  --panel-2: #3b4252;
+  --line: #434c5e;
+  --line-strong: #56617a;
+  --text: #eceff4;
+  --text-2: #d8dee9;
+  --muted: #9aa5b8;
+  --accent: #88c0d0;
+  --deep: #242933;
+  --tab-active: #434c5e;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f7f7f5;
+  --panel: #efefec;
+  --panel-2: #e5e5e1;
+  --line: #dbdbd6;
+  --line-strong: #c2c2bb;
+  --text: #1e1e1e;
+  --text-2: #3f3f3f;
+  --muted: #6e6e69;
+  --accent: #2f6fed;
+  --deep: #ecece8;
+  --on-accent: #ffffff;
+  --tab-active: #ffffff;
+  --add: #2e8b57;
+  --del: #c9434f;
+  --warn: #a8741a;
+}
+
+/* 테마 메뉴의 색 견본 */
+.theme-swatch {
+  display: inline-block;
+  width: 26px;
+  height: 14px;
+  margin-right: 9px;
+  border-radius: 4px;
+  border: 1px solid var(--line-strong);
+  vertical-align: -2px;
+  background: linear-gradient(90deg, var(--bg) 0 34%, var(--panel-2) 34% 67%, var(--accent) 67%);
+}
+
+.theme-swatch:not([data-theme]) {
+  --bg: #171717;
+  --panel-2: #262626;
+  --line-strong: #3a3a3a;
+  --accent: #8fb0ff;
 }

@@ -70,6 +70,7 @@ contextBridge.exposeInMainWorld('deck', {
   onUpdateStatus: (handler) => on('updates:status', handler),
   setAutoUpdate: (enabled) => ipcRenderer.invoke('settings:setAutoUpdate', enabled),
   zoomStep: (step) => ipcRenderer.invoke('zoom:step', step),
+  setTheme: (args) => ipcRenderer.invoke('theme:set', args),
   onZoomChanged: (handler) => on('zoom:changed', handler),
 
   pickImages: () => ipcRenderer.invoke('file:pickImages'),
