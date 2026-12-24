@@ -306,6 +306,25 @@ async function startReview(pane, file, anchor, extra = {}) {
 
 // ---------- 터미널 칸 ----------
 
+// 칸 머리글의 버튼: 글자 대신 아이콘으로 두고, 무엇인지는 커서를 올리면 뜬다.
+const HEAD_ICONS = {
+  handoff: '<path d="M2.5 8h9.5"/><path d="M8.5 4.5 12 8l-3.5 3.5"/>',
+  resume: '<path d="M3.2 8a4.8 4.8 0 1 0 1.5-3.5"/><path d="M3 3v3h3"/><path d="M8 5.5V8l1.8 1.2"/>',
+  carry: '<path d="M3 4h10M3 8h5.5M3 12h3.5"/><path d="M11.5 9.5v4M9.5 11.5h4"/>',
+  restart: '<path d="M8 3v10M3 8h10"/>',
+  terminal: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 6.5 7 8 5 9.5"/><path d="M8.5 10H11"/>',
+  chat: '<path d="M3 4h10v7H7.5L4.5 13.5V11H3z"/>',
+};
+
+function headButton(iconName, label) {
+  const button = el('button', 'btn ghost small pane-icon');
+  button.setAttribute('aria-label', label);
+  button.innerHTML =
+    '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" ' +
+    `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${HEAD_ICONS[iconName]}</svg>`;
+  return button;
+}
+
 function createPane(paneId) {
   const entry = entryOf(paneId);
   const isChat = entry.view === 'chat';
@@ -322,36 +341,42 @@ function createPane(paneId) {
   const usageChip = el('button', 'pane-usage hidden');
   usageChip.setAttribute('aria-label', '사용량');
   attachUsageHover(usageChip, entry.agentId, paneId);
-  const handoff = el('button', 'btn ghost small', '넘기기');
+  const handoff = headButton('handoff', '넘기기');
   handoff.title = isChat
     ? '마지막 질문과 답변(또는 드래그해 선택한 부분)을 다른 칸에 넘깁니다'
     : '터미널에서 드래그해 선택한 내용을 다른 칸에 넘깁니다 (선택이 안 되면 Shift+드래그)';
   const convTitle = el('span', 'pane-conv');
-  const resume = el('button', 'btn ghost small', '이어 열기');
+  const resume = headButton('resume', '이어 열기');
   resume.title = '이 폴더의 가장 최근 대화를 이어서 엽니다';
-  const carry = el('button', 'btn ghost small hidden', '요약해 새 대화');
+  const carry = headButton('carry', '요약해 새 대화');
+  carry.classList.add('hidden');
   carry.title = '이 대화의 내용을 넘겨 새 대화에서 요약하고 이어갑니다 (대화가 길어져 느려졌을 때)';
-  const restart = el('button', 'btn ghost small', '새로 시작');
+  const restart = headButton('restart', '새로 시작');
   restart.title = '새 대화를 시작합니다';
   const subButton = el('button', 'btn ghost small hidden', '하위 에이전트');
   subButton.title = '이 대화가 띄운 하위 에이전트의 대화를 봅니다';
-  const viewToggle = el('button', 'btn ghost small', isChat ? '터미널' : '채팅');
+  const viewToggle = headButton(isChat ? 'terminal' : 'chat', isChat ? '터미널' : '채팅');
   viewToggle.title = isChat
     ? '같은 대화를 CLI 터미널 화면으로 엽니다 (슬래시 명령 등 터미널 전용 기능이 필요할 때)'
     : '같은 대화를 채팅 화면으로 엽니다';
   const close = el('button', 'pane-close', '×');
   close.title = '이 칸 닫기';
-  // 칸이 좁으면 버튼 묶음이 아랫줄로 내려가고, 이름과 폴더는 항상 보인다.
+  // 머리글은 늘 두 줄이다. 윗줄: 에이전트·대화 이름과 상태·버튼, 아랫줄: 폴더·모델·권한.
+  // 칸이 좁아져도 줄이 밀리지 않고, 대화 이름만 줄어든다.
   const titleBox = el('div', 'pane-title');
-  titleBox.append(name, convTitle, folder, modelSelect, modeSelect, usageChip, status);
+  const tools = el('div', 'pane-tools');
+  const meta = el('div', 'pane-meta');
+  meta.append(folder, modelSelect, modeSelect);
   const actions = el('div', 'pane-actions');
+  tools.append(status, usageChip, actions);
+  titleBox.append(name, convTitle, tools);
   // 채팅 칸에는 '새로 시작'을 두지 않는다(칸이 좁아지면 줄이 밀린다). ＋ 메뉴의 '새 대화 시작'으로 한다.
   // 터미널 칸은 CLI가 끝났을 때 다시 띄울 버튼이 필요해서 남긴다.
   if (isChat) actions.append(handoff, resume, carry, viewToggle, close);
   else actions.append(handoff, resume, carry, restart, viewToggle, close);
   // 이 대화가 띄운 하위 에이전트를 대화 위쪽 줄에 늘 보여 준다.
   const subStrip = el('div', 'sub-strip hidden');
-  head.append(titleBox, actions);
+  head.append(titleBox, meta);
 
   const pane = {
     id: paneId,

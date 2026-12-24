@@ -3264,3 +3264,97 @@ body {
   border-color: var(--line-strong);
   border-radius: 10px;
 }
+
+/* 칸 머리글: 늘 두 줄. 윗줄은 이름과 상태·버튼, 아랫줄은 폴더·모델·권한 */
+.pane-head {
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 1px;
+  row-gap: 1px;
+  padding: 4px 6px 3px 10px;
+}
+
+.pane-title {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.pane-name {
+  flex: none;
+  font-size: 12.5px;
+}
+
+.pane-conv {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  font-size: 12.5px;
+}
+
+.pane-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+.pane-actions {
+  flex-wrap: nowrap;
+  gap: 1px;
+  margin-left: 0;
+}
+
+.pane-state {
+  font-size: 11.5px;
+}
+
+.pane-head .btn.pane-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.pane-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.pane-close:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.pane-meta {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-left: -4px;
+  overflow: hidden;
+}
+
+.pane-meta .pane-folder {
+  flex: 0 1 auto;
+  min-width: 40px;
+  font-size: 11.5px;
+}
+
+.pane-meta .pane-mode {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 150px;
+  font-size: 11.5px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  color: var(--muted);
+}
