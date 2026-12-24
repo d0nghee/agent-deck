@@ -1754,9 +1754,7 @@ function showUsageAll(anchor) {
   pop.append(foot);
 
   pop.classList.remove('hidden');
-  const rect = anchor.getBoundingClientRect();
-  pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8))}px`;
-  pop.style.top = `${rect.bottom + 4}px`;
+  placeUsagePop(pop, anchor);
 }
 
 // 사용량 상세 카드를 anchor 옆에 띄운다. 커서를 올렸을 때와 눌렀을 때 쓴다.
@@ -1824,11 +1822,25 @@ function showUsage(agentId, paneId, anchor, pinned = false) {
   pop.append(foot);
 
   pop.classList.remove('hidden');
+  placeUsagePop(pop, anchor);
+}
+
+// 사용량 창을 기준 요소 옆에 둔다. 기준이 창 아래쪽(맨 아래 사용량 줄)에 있으면 위로 펼친다.
+// 아래쪽을 고정해 두므로, 계정 목록처럼 내용이 나중에 늘어나도 창 밖으로 잘리지 않는다.
+function placeUsagePop(pop, anchor) {
   const rect = anchor.getBoundingClientRect();
-  const width = pop.offsetWidth;
-  const height = pop.offsetHeight;
-  pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-  pop.style.top = `${Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - height - 8))}px`;
+  const above = rect.top > window.innerHeight - rect.bottom;
+  pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.overflowY = 'auto';
+  if (above) {
+    pop.style.top = 'auto';
+    pop.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+    pop.style.maxHeight = `${Math.max(120, rect.top - 14)}px`;
+  } else {
+    pop.style.bottom = 'auto';
+    pop.style.top = `${rect.bottom + 6}px`;
+    pop.style.maxHeight = `${Math.max(120, window.innerHeight - rect.bottom - 14)}px`;
+  }
 }
 
 // ---------- 계정 전환 ----------
