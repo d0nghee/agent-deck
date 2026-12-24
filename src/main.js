@@ -344,7 +344,7 @@ function closeChat(paneId) {
 }
 
 // 칸을 하나 더한다. 화면의 ＋와 협업(새 칸에서 검수)이 함께 쓴다.
-function addPane(agentId, cwd) {
+function addPane(agentId, cwd, mode) {
   const agent = config.agents.find((a) => a.id === agentId);
   if (!agent) throw new Error('에이전트를 찾을 수 없습니다.');
   if (!isDirectory(cwd)) throw new Error(`폴더가 없습니다: ${cwd}`);
@@ -354,7 +354,8 @@ function addPane(agentId, cwd) {
     cwd,
     conversationId: null,
     view: supportsChat(agent) ? 'chat' : 'terminal',
-    mode: modes.normalize(agent.command, undefined),
+    // 검토 버튼이 여는 칸은 사용자가 버튼에서 고른 권한으로 연다. 그 밖에는 그 CLI의 기본 모드다.
+    mode: modes.normalize(agent.command, mode),
     model: '',
   };
   config.panes.push(pane);
@@ -842,6 +843,18 @@ function registerIpc() {
   ipcMain.handle('chat:cancelQueued', (_e, { paneId, id }) => dispatcher.cancel(paneId, String(id)));
   // 에이전트끼리 주고받는 작업을 멈춘다(id가 없으면 진행 중인 것 전부).
   ipcMain.handle('collab:cancel', (_e, id) => collab.cancel(typeof id === 'string' ? id : ''));
+  // 에이전틱 검토: 사용자가 지시서의 버튼을 눌렀다 / 사용량 때문에 멈춘 단계를 이어 가라고 했다.
+  ipcMain.handle('review:start', (_e, args) => {
+    const input = args && typeof args === 'object' ? args : {};
+    return collab.startReview(String(input.paneId || ''), {
+      file: input.file,
+      loop: input.loop !== false,
+      permission: input.permission,
+      reviewerAgentId: input.reviewerAgentId,
+      force: input.force === true,
+    });
+  });
+  ipcMain.handle('review:continue', (_e, id) => collab.continueReview(typeof id === 'string' ? id : ''));
   ipcMain.handle('chat:permission', (_e, { requestId, allow }) => chatManager.answer(requestId, Boolean(allow)));
 
   ipcMain.handle('pty:start', (_e, args) => startPty(args));
@@ -1231,10 +1244,13 @@ app.whenReady().then(() => {
     isChatPane: (pane) => pane.view === 'chat' && supportsChat(config.agents.find((a) => a.id === pane.agentId)),
     hasChat: (paneId) => chatManager.has(paneId),
     resultDir: path.join(app.getPath('userData'), 'collab'),
+    canChat: (agent) => supportsChat(agent),
+    // Codex는 요청을 쓰지 않고 계정에 사용량을 물을 수 있다(자동으로 이어 가기 직전에 본다).
+    probeUsage: (agent) => probeCodexLimits({ shell: config.shell, command: agent.command, extraEnv: accounts.envFor(agent) }),
     // 새 칸을 열고 화면에 알린다. 화면이 그 칸의 채팅을 열 때까지 부른 쪽이 기다린다.
-    openPane: (agentId, cwd) => {
+    openPane: (agentId, cwd, mode) => {
       try {
-        const pane = addPane(agentId, cwd);
+        const pane = addPane(agentId, cwd, mode);
         send('config:changed', config);
         return pane.id;
       } catch {

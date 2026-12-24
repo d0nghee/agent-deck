@@ -286,6 +286,40 @@ function createChatView(handlers) {
   }
 
   const FILE_TOOLS = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'file_change']);
+  const WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'file_change']);
+
+  // 에이전틱 검토 버튼. 다른 에이전트가 검증할 문서(지시서)마다 한 줄을 두고, 같은 문서는 가장 최근 자리에만 남긴다.
+  // 이름 규칙은 src/collab.js의 isBriefName과 같다.
+  const reviewRows = new Map(); // 실제 경로 → 줄
+  function isBriefPath(file) {
+    const name = String(file || '').split(/[\\/]/).pop();
+    return /\.md$/i.test(name) && /지시서|평가서|검증|instruction|eval/i.test(name);
+  }
+  function offerReview(file, title) {
+    if (!handlers.onReview || !file) return;
+    const key = file.toLowerCase();
+    const old = reviewRows.get(key);
+    if (old) old.remove();
+    const row = chatEl('div', 'review-offer');
+    const name = chatEl('span', 'review-file file-link', title || file.split(/[\\/]/).pop());
+    name.dataset.path = file;
+    name.dataset.tip = file;
+    const go = chatEl('button', 'review-btn', '에이전틱 검토');
+    go.type = 'button';
+    go.addEventListener('click', () => handlers.onReview(file, go, false));
+    const more = chatEl('button', 'review-more', '▾');
+    more.type = 'button';
+    more.setAttribute('aria-label', '검토 선택');
+    more.addEventListener('click', (e) => {
+      e.stopPropagation(); // 창의 클릭 처리가 방금 연 메뉴를 닫지 않게
+      handlers.onReview(file, more, true);
+    });
+    row.append(icon('file'), name, go, more);
+    const stick = nearBottom();
+    turnBody().append(row);
+    reviewRows.set(key, row);
+    if (stick) scrollToEnd();
+  }
 
   function linkToolPaths(detail, name, input) {
     if (!FILE_TOOLS.has(name) || !input || typeof input !== 'object') return;
@@ -306,7 +340,13 @@ function createChatView(handlers) {
       detail.replaceChildren(span);
       pairs.push({ node: span, path: single });
     }
-    markExisting(pairs.slice(0, 20));
+    markExisting(pairs.slice(0, 20)).then(() => {
+      // 에이전트가 만들거나 고친 문서의 이름이 지시서로 보이면, 알리지 않았어도 검토 버튼을 띄운다.
+      if (!WRITE_TOOLS.has(name)) return;
+      for (const pair of pairs) {
+        if (pair.node.classList.contains('file-link') && isBriefPath(pair.path)) offerReview(pair.node.dataset.tip || pair.path, '');
+      }
+    });
   }
 
   // 누르면 주소(파일의 실제 경로, 웹 주소)를 복사한다. Ctrl+클릭은 열고, 파일의 오른쪽 클릭은 폴더에서 보여 준다.
@@ -368,7 +408,17 @@ function createChatView(handlers) {
 
   root.addEventListener('click', (e) => onPathClick(e, false));
   root.addEventListener('contextmenu', (e) => {
-    if (e.target.closest && e.target.closest('.file-link')) onPathClick(e, true);
+    const link = e.target.closest ? e.target.closest('.file-link') : null;
+    if (!link || !root.contains(link)) return;
+    if (!handlers.onPathMenu) {
+      onPathClick(e, true);
+      return;
+    }
+    // 파일의 오른쪽 클릭: 폴더에서 보기, 에이전틱 검토
+    e.preventDefault();
+    e.stopPropagation();
+    hideTip();
+    handlers.onPathMenu(link, link.dataset.path, link.dataset.tip || link.dataset.path);
   });
 
   function renderItems(items) {
@@ -585,11 +635,12 @@ function createChatView(handlers) {
     queued: '대기',
     running: '작업 중',
     needs_user: '확인 필요',
+    held: '멈춤',
     returned: '',
     failed: '실패',
     cancelled: '중단됨',
   };
-  function showTask(task, onStop) {
+  function showTask(task, onStop, onContinue) {
     const key = `${task.id}:${task.dir}`;
     let entry = taskCards.get(key);
     if (!entry) {
@@ -602,24 +653,47 @@ function createChatView(handlers) {
         stop.disabled = true;
         onStop();
       });
+      // 검토: 회차, 결과서 열기, 사용량 때문에 멈춘 단계를 이어 가는 버튼
+      const round = chatEl('span', 'task-round');
+      const file = chatEl('button', 'task-file hidden');
+      file.type = 'button';
+      file.append(icon('file'));
+      file.addEventListener('click', () => {
+        if (file.dataset.path && handlers.onOpenPath) handlers.onOpenPath(file.dataset.path, false);
+      });
+      const resume = chatEl('button', 'task-stop task-continue hidden', '이어서 진행');
+      resume.type = 'button';
+      resume.addEventListener('click', () => {
+        if (onContinue) onContinue();
+      });
       card.append(
         chatEl('span', 'task-dir', task.dir === 'out' ? '→' : '←'),
         chatEl('span', 'task-peer', task.peer),
         chatEl('span', 'task-title', `#${task.n} ${task.title}`),
+        round,
         state,
+        file,
+        resume,
         stop,
       );
       const stick = nearBottom();
       sink.append(card);
       turn = null;
       if (stick) scrollToEnd();
-      entry = { card, state, stop };
+      entry = { card, state, stop, round, file, resume };
       taskCards.set(key, entry);
     }
-    const active = task.status === 'queued' || task.status === 'running' || task.status === 'needs_user';
+    const active = task.status === 'queued' || task.status === 'running' || task.status === 'needs_user' || task.status === 'held';
+    entry.stop.disabled = false;
+    entry.round.textContent = task.round ? `${task.round}/${task.max}` : '';
+    entry.file.classList.toggle('hidden', !task.file);
+    entry.file.dataset.path = task.file || '';
+    entry.file.dataset.tip = task.file || '';
+    // 이어서 진행은 요청한 쪽 카드에만 둔다(누르는 것은 한 번이면 된다).
+    entry.resume.classList.toggle('hidden', !(task.status === 'held' && task.dir === 'out'));
     entry.card.dataset.status = task.status;
     entry.card.dataset.verdict = task.verdict || '';
-    entry.state.textContent = task.status === 'returned' ? task.verdict : TASK_STATES[task.status] || '';
+    entry.state.textContent = [task.status === 'returned' ? task.verdict : TASK_STATES[task.status] || '', task.reason || ''].filter(Boolean).join(' · ');
     entry.stop.classList.toggle('hidden', !active);
     entry.card.title = [
       task.dir === 'out' ? `${task.peer}에 넘긴 작업` : `${task.peer}가 맡긴 작업`,
@@ -900,6 +974,7 @@ function createChatView(handlers) {
     addPending,
     startPending,
     showTask,
+    offerReview,
     removePending,
     clearPending,
     // 에이전트 이름과 색. 아바타와 강조 색에 쓴다.

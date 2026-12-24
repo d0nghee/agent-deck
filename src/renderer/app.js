@@ -254,6 +254,56 @@ function showMenu(anchor, items) {
   menu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8))}px`;
 }
 
+// ---------- 에이전틱 검토 ----------
+
+// 버튼 옆 화살표에서 고르는 값: 반복(통과할 때까지 / 한 번만)과 검증하는 칸의 권한.
+function reviewOptions() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem('reviewOptions') || '{}') || {};
+  } catch {
+    saved = {};
+  }
+  return { loop: saved.loop !== false, permission: ['write', 'read', 'full'].includes(saved.permission) ? saved.permission : 'write' };
+}
+
+function showReviewOptions(anchor) {
+  const now = reviewOptions();
+  const pick = (patch) => () => localStorage.setItem('reviewOptions', JSON.stringify({ ...reviewOptions(), ...patch }));
+  const mark = (on, label) => `${on ? '●' : '○'} ${label}`;
+  showMenu(anchor, [
+    { label: mark(now.loop, '통과할 때까지 (최대 3번)'), onClick: pick({ loop: true }) },
+    { label: mark(!now.loop, '한 번만'), onClick: pick({ loop: false }) },
+    null,
+    { label: mark(now.permission === 'write', '폴더 안 수정'), onClick: pick({ permission: 'write' }) },
+    { label: mark(now.permission === 'read', '읽기 전용'), onClick: pick({ permission: 'read' }) },
+    { label: mark(now.permission === 'full', '전체 허용'), onClick: pick({ permission: 'full' }) },
+  ]);
+}
+
+// 지시서의 검토를 시작한다. 반대쪽 에이전트의 새 칸이 열리고, 결과는 이 칸의 대화로 돌아온다.
+async function startReview(pane, file, anchor, extra = {}) {
+  let result;
+  try {
+    result = await deck.startReview({ paneId: pane.id, file, ...reviewOptions(), ...extra });
+  } catch (error) {
+    result = { error: errorText(error) };
+  }
+  if (!result) return;
+  if (result.overLimit) {
+    if (deck.confirm(`${result.agent}의 사용량이 ${result.overLimit}%입니다. 그래도 시작할까요?`)) startReview(pane, file, anchor, { ...extra, force: true });
+    return;
+  }
+  if (result.choose) {
+    showMenu(
+      anchor,
+      result.choose.map((agent) => ({ label: agent.name, onClick: () => startReview(pane, file, anchor, { ...extra, reviewerAgentId: agent.id }) })),
+    );
+    return;
+  }
+  if (result.error) toast(result.error, 2500);
+}
+
 // ---------- 터미널 칸 ----------
 
 function createPane(paneId) {
@@ -332,6 +382,7 @@ function createPane(paneId) {
     busy: false,
     queue: [], // (대기열은 main에 있다. 예전 시험 스크립트와의 호환을 위해 빈 배열만 둔다)
     waitingTasks: new Set(), // 다른 에이전트에게 넘기고 결과를 기다리는 작업
+    heldTasks: new Set(), // 그중 사용량 때문에 멈춰 있는 것
     attention: false,
     idleTimer: null,
     observer: null,
@@ -369,6 +420,18 @@ function createPane(paneId) {
         const result = await deck.openPath({ paneId, path: target, reveal });
         if (!result || !result.ok) toast('파일을 찾을 수 없습니다.', 2000);
       },
+      onPathMenu: (anchor, target, full) =>
+        showMenu(anchor, [
+          {
+            label: '폴더에서 보기',
+            onClick: async () => {
+              const result = await deck.openPath({ paneId, path: target, reveal: true });
+              if (!result || !result.ok) toast('파일을 찾을 수 없습니다.', 2000);
+            },
+          },
+          { label: '에이전틱 검토', onClick: () => startReview(pane, full, anchor) },
+        ]),
+      onReview: (file, anchor, choose) => (choose ? showReviewOptions(anchor) : startReview(pane, file, anchor)),
       onOpenSubagent: (toolUseId, input) => openSubagentByTool(pane, toolUseId, input),
     });
     root.append(head, subStrip, buildPaneSearch(pane), pane.chat.root);
@@ -1879,7 +1942,8 @@ function setPaneState(pane, patch) {
   pane.status.className = `pane-state ${pane.busy ? 'busy' : pane.attention ? 'attention' : ''}`;
   const waiting = pane.chat ? '확인 필요' : '출력 멈춤 · 확인 필요';
   const pendingResult = pane.waitingTasks && pane.waitingTasks.size > 0;
-  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? waiting : pendingResult ? '결과 대기' : '';
+  const held = pane.heldTasks && pane.heldTasks.size > 0;
+  pane.status.textContent = pane.busy ? '작업 중' : pane.attention ? waiting : held ? '사용량 멈춤' : pendingResult ? '결과 대기' : '';
 }
 
 // 알림에 넣을 답변 앞부분: 마크다운 기호와 코드 블록을 걷어 내고 몇 줄만 남긴다.
@@ -1960,13 +2024,24 @@ function handleQueueEvent(pane, event) {
     pane.chat.clearPending();
     return true;
   }
+  if (event.type === 'review_offer') {
+    // 에이전트가 다른 에이전트에게 넘길 문서를 만들었다고 알렸다. 버튼만 보인다.
+    pane.chat.offerReview(event.file, event.title || '');
+    return true;
+  }
   if (event.type === 'collab') {
-    pane.chat.showTask(event.task, () => deck.cancelCollab(event.task.id));
+    pane.chat.showTask(
+      event.task,
+      () => deck.cancelCollab(event.task.id),
+      () => deck.continueReview(event.task.id),
+    );
     // 다른 에이전트의 결과를 기다리는 동안 칸 머리글에 표시한다.
     const waiting = ['queued', 'running', 'needs_user'].includes(event.task.status);
     if (event.task.dir === 'out') {
       if (waiting) pane.waitingTasks.add(event.task.id);
       else pane.waitingTasks.delete(event.task.id);
+      if (event.task.status === 'held') pane.heldTasks.add(event.task.id);
+      else pane.heldTasks.delete(event.task.id);
       setPaneState(pane, {});
     }
     return true;

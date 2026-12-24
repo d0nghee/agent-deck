@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld('deck', {
   interceptChat: (args) => ipcRenderer.invoke('chat:intercept', args),
   cancelQueued: (args) => ipcRenderer.invoke('chat:cancelQueued', args),
   cancelCollab: (id) => ipcRenderer.invoke('collab:cancel', id),
+  startReview: (args) => ipcRenderer.invoke('review:start', args),
+  continueReview: (id) => ipcRenderer.invoke('review:continue', id),
   onConfigChanged: (handler) => on('config:changed', handler),
   showWindow: () => ipcRenderer.invoke('app:show'),
   answerPermission: (args) => ipcRenderer.invoke('chat:permission', args),

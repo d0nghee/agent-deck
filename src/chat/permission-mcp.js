@@ -3,6 +3,7 @@
 // CLI(Claude Code, Codex)가 띄우는 아주 작은 MCP 서버.
 //  - approve: Claude Code의 허용 질문을 앱으로 넘긴다(아래 설명).
 //  - list_agents, send_task: 다른 칸의 에이전트에게 작업을 넘기는 협업 도구. 실제 처리는 앱(src/collab.js)이 한다.
+//  - offer_review: 다른 에이전트가 검증할 문서를 만들었다고 알린다. 앱은 사용자에게 검토 버튼만 보인다.
 // DECK_TOOLS=collab 이면 협업 도구만 보인다(Codex에는 approve가 필요 없다).
 // Claude Code는 --permission-prompt-tool로 지정된 이 도구에게 "이 작업을 허용할까?"를 묻고,
 // 이 스크립트는 그 질문을 Agent Deck 앱(이름 있는 파이프)으로 넘겨 사용자의 답을 기다린다.
@@ -89,6 +90,19 @@ const COLLAB_TOOLS = [
         },
       },
       required: ['target', 'instruction'],
+    },
+  },
+  {
+    name: 'offer_review',
+    description:
+      'Tell Agent Deck that a file you just wrote or changed is a document meant for another agent to verify or carry out: an instruction sheet, a verification or evaluation request (지시서, 검증 요청서, 평가 지시서). Agent Deck then shows the user a review button next to that file. This sends nothing and starts nothing; only the user can start the review. Call it once per such document, right after writing it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'Path of the document, absolute or relative to your working folder. It must exist.' },
+        title: { type: 'string', description: 'A short name for the document.' },
+      },
+      required: ['file'],
     },
   },
 ];

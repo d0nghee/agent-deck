@@ -595,6 +595,85 @@ body.pane-dragging * {
   opacity: 0.8;
 }
 
+.task-round {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-file {
+  flex: none;
+  display: inline-flex;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  cursor: pointer;
+}
+
+.task-file:hover {
+  color: var(--text);
+}
+
+.task-card[data-status='held'] {
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+}
+
+.task-card[data-status='held'] .task-state {
+  color: var(--warn);
+}
+
+.task-continue {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+}
+
+/* 에이전틱 검토: 지시서 한 줄과 버튼(다른 버튼과 구분되는 색) */
+.review-offer {
+  --review: #b79cf0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid color-mix(in srgb, var(--review) 45%, transparent);
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.review-file {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.review-btn,
+.review-more {
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--review) 70%, transparent);
+  background: color-mix(in srgb, var(--review) 16%, transparent);
+  color: var(--review);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.review-more {
+  padding: 2px 5px;
+  margin-left: -3px;
+}
+
+.review-btn:hover,
+.review-more:hover {
+  background: color-mix(in srgb, var(--review) 28%, transparent);
+}
+
 .pane-head .btn,
 .pane-name,
 .topbar-actions .btn {
