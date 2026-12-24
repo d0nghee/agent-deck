@@ -1061,14 +1061,14 @@ function createWindow() {
     height: 920,
     minWidth: 980,
     minHeight: 600,
-    backgroundColor: '#14161a',
+    backgroundColor: '#171717',
     title: 'Agent Deck',
     icon: ICON_PATH,
     autoHideMenuBar: true,
     // Windows 기본 제목 표시줄을 숨기고 앱의 메뉴 줄을 창 맨 윗줄로 쓴다. 창 버튼만 그 위에 겹쳐 그린다.
     // macOS도 같은 방식이다. 신호등 버튼은 왼쪽에 남고, 메뉴 줄은 그 오른쪽부터 시작한다(CSS가 자리를 비운다).
     ...(process.platform === 'win32'
-      ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#101216', symbolColor: '#c3c9d4', height: 32 } }
+      ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#1c1c1c', symbolColor: '#b4b4b4', height: 32 } }
       : process.platform === 'darwin'
         ? { titleBarStyle: 'hidden', titleBarOverlay: true }
         : {}),

@@ -448,7 +448,7 @@ function createPane(paneId) {
       scrollback: 5000,
       cursorBlink: true,
       allowProposedApi: true,
-      theme: { background: '#0f1114', foreground: '#dfe3ea', cursor: '#dfe3ea' },
+      theme: { background: '#111111', foreground: '#e6e6e6', cursor: '#e6e6e6' },
     });
     const fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -1732,6 +1732,30 @@ function attachUsageHover(node, agentId, paneId) {
   });
 }
 
+// 창 맨 아래 줄: 에이전트마다 계정 한도 사용률을 작은 막대로 보인다. 자세한 것은 커서를 올리면 뜬다.
+function renderStatusbar() {
+  const bar = $('#statusbar');
+  if (!bar || !state.config) return;
+  bar.replaceChildren();
+  for (const agent of state.config.agents) {
+    const known = state.agentLimits[agent.id];
+    if (!known || !known.limits || !known.limits.length) continue;
+    const percent = Math.round(Math.max(...known.limits.map((limit) => limit.usedPercent)));
+    const item = el('button', 'status-usage');
+    item.type = 'button';
+    item.setAttribute('aria-label', `${agent.name} 사용량 ${percent}%`);
+    const dot = el('span', 'status-dot');
+    dot.style.background = agent.color;
+    const meter = el('span', `status-meter ${limitClass(percent)}`);
+    const fill = el('span', 'status-meter-fill');
+    fill.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+    meter.append(fill);
+    item.append(dot, meter, el('span', 'status-value', `${percent}%`));
+    attachUsageHover(item, agent.id, null);
+    bar.append(item);
+  }
+}
+
 // 칸 머리글의 사용량 고리
 function renderUsageChip(pane) {
   const entry = entryOf(pane.id);
@@ -2291,6 +2315,7 @@ function historyRow({ color, title, meta, open, tooltip, onClick, pin, renameId,
 }
 
 function renderAgents() {
+  renderStatusbar();
   for (const pane of state.panes.values()) renderPaneTitle(pane);
   renderTargets(); // 대화 이름이 바뀌었을 수 있다
   if (state.renaming) return;
