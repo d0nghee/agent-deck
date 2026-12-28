@@ -10,7 +10,7 @@
     "dist": "node -r ./build/exclude-decoys.js node_modules/electron-builder/cli.js --win nsis --x64",
     "dist:mac": "electron-builder --mac dmg --publish never",
     "smoke": "node build/smoke.mjs",
-    "test": "node build/collab-test.mjs"
+    "test": "node build/collab-test.mjs && node build/checkpoint-test.mjs"
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",

@@ -15,7 +15,7 @@
 //   - Claude Code(direct): CLI에 바로 넘긴다. CLI가 지금 턴 안에서 읽거나 다음 턴으로 처리한다.
 //   - 그 밖, 그리고 Agent Deck이 넣는 메시지: 여기서 들고 있다가 지금 턴이 끝나면 차례대로 보낸다.
 
-function createDispatcher({ emit, deliver, interrupt, isDirectKind, hooks = {} }) {
+function createDispatcher({ emit, deliver, interrupt, isDirectKind, prepare = null, hooks = {} }) {
   const panes = new Map(); // paneId -> { busy, queue, current, intercept, answer }
   let counter = 0;
 
@@ -53,7 +53,19 @@ function createDispatcher({ emit, deliver, interrupt, isDirectKind, hooks = {} }
     state.answer = '';
     emit(paneId, { type: 'user', ...shown(item) });
     call('onStart', paneId, item);
-    push(paneId, item);
+    if (!prepare) {
+      push(paneId, item);
+      return;
+    }
+    // 보내기 전에 할 일(되돌리기 지점 찍기)이 끝난 뒤에 보낸다. 실패해도 보낸다.
+    // 그 사이 칸이 닫혔거나 이 턴이 접혔으면 보내지 않는다(닫힌 칸의 대화가 다시 열리면 안 된다).
+    Promise.resolve()
+      .then(() => prepare(paneId, item))
+      .catch(() => {})
+      .then(() => {
+        const now = panes.get(paneId);
+        if (now && now.current === item) push(paneId, item);
+      });
   }
 
   // 메시지를 보낸다. meta: { origin, collab } — Agent Deck이 넣는 메시지에만 붙는다.

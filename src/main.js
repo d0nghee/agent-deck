@@ -23,6 +23,7 @@ const accountLogin = require('./account-login');
 const { createAccountSwitch } = require('./account-switch');
 const { createDispatcher } = require('./chat/dispatch');
 const { createCollab } = require('./collab');
+const { createCheckpoints } = require('./checkpoints');
 
 // history: 로컬 대화 기록을 읽는 방식(src/history의 종류 이름). 없으면 빈 문자열.
 // resumeCommand: 가장 최근 대화를 이어 여는 명령. 기록을 읽을 수 없는 CLI에서도 쓸 수 있다.
@@ -63,6 +64,8 @@ let config = null;
 let chatManager = null;
 let dispatcher = null; // 칸마다의 메시지 대기열
 let collab = null; // 에이전트끼리 작업 주고받기
+let checkpoints = null; // 답변 전후의 작업 폴더(되돌리기 지점)
+const turnCheckpoints = new Map(); // paneId → 진행 중인 턴의 되돌리기 지점 id(Promise)
 let tray = null;
 let quitting = false; // 참이면 창을 닫을 때 숨기지 않고 정말 끝낸다
 const ptys = new Map(); // key: paneId
@@ -566,6 +569,25 @@ async function gitDiff(cwd, file, untracked) {
   let r = await git(cwd, ['diff', 'HEAD', '--', file]);
   if (!r.ok) r = await git(cwd, ['diff', '--cached', '--', file]);
   return r.stdout || r.stderr || '(변경 내용 없음)';
+}
+
+// 턴이 끝났다: 그 턴이 바꾼 파일을 기록하고 화면에 알린다.
+function finishCheckpoint(paneId) {
+  const turn = turnCheckpoints.get(paneId);
+  if (!turn) return;
+  turnCheckpoints.delete(paneId);
+  turn.started
+    .then((id) => (id ? checkpoints.end(id) : null))
+    .then((entry) => {
+      if (entry) send('chat:event', { paneId, event: { type: 'checkpoint', entry, cwd: turn.cwd } });
+    })
+    .catch(() => {});
+}
+
+// 그 폴더에서 답변이 진행 중인 칸이 있으면 파일을 되돌리지 않는다.
+function busyIn(cwd) {
+  const key = String(cwd || '').toLowerCase();
+  return config.panes.some((pane) => pane.cwd.toLowerCase() === key && dispatcher && dispatcher.isBusy(pane.id));
 }
 
 // ---------- IPC ----------
@@ -1083,6 +1105,14 @@ function registerIpc() {
 
   ipcMain.handle('git:overview', (_e, cwd) => gitOverview(cwd));
   ipcMain.handle('git:diff', (_e, { cwd, file, untracked }) => gitDiff(cwd, file, untracked));
+  ipcMain.handle('checkpoint:list', (_e, cwd) => checkpoints.list(String(cwd || '')));
+  ipcMain.handle('checkpoint:diff', (_e, { cwd, id, file }) => checkpoints.diff(String(cwd || ''), id, String(file || '')));
+  ipcMain.handle('checkpoint:preview', (_e, { cwd, id }) =>
+    busyIn(cwd) ? { error: '응답이 진행 중입니다.' } : checkpoints.preview(String(cwd || ''), id),
+  );
+  ipcMain.handle('checkpoint:restore', (_e, { cwd, id }) =>
+    busyIn(cwd) ? { error: '응답이 진행 중입니다.' } : checkpoints.restore(String(cwd || ''), id),
+  );
 
   ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(String(text ?? '')));
   ipcMain.handle('shell:openFolder', (_e, cwd) => (isDirectory(cwd) ? shell.openPath(cwd) : ''));
@@ -1259,9 +1289,20 @@ app.whenReady().then(() => {
       if (!isDirectory(pane.cwd)) throw new Error(`폴더가 없습니다: ${pane.cwd}`);
       return chatManager.ensure(pane, agent).send(text, images);
     },
+    // 메시지를 보내기 전에 작업 폴더를 찍어 둔다(답변이 바꾼 파일을 보여 주고 되돌릴 수 있게).
+    prepare: (paneId, item) => {
+      const pane = config.panes.find((p) => p.id === paneId);
+      if (!pane || !checkpoints) return null;
+      const started = checkpoints.begin(pane.cwd, { paneId, agentId: pane.agentId, title: item.text }).catch(() => null);
+      turnCheckpoints.set(paneId, { started, cwd: pane.cwd });
+      return started;
+    },
     hooks: {
       onStart: (...args) => collab.hooks.onStart(...args),
-      onEnd: (...args) => collab.hooks.onEnd(...args),
+      onEnd: (...args) => {
+        finishCheckpoint(args[0]);
+        return collab.hooks.onEnd(...args);
+      },
       onDropped: (...args) => collab.hooks.onDropped(...args),
       onEvent: (...args) => collab.hooks.onEvent(...args),
     },
@@ -1282,6 +1323,7 @@ app.whenReady().then(() => {
       send('chat:event', { paneId, event });
     },
   });
+  checkpoints = createCheckpoints({ dir: path.join(app.getPath('userData'), 'checkpoints') });
   collab = createCollab({
     dispatcher,
     getConfig: () => config,

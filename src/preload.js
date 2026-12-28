@@ -92,6 +92,10 @@ contextBridge.exposeInMainWorld('deck', {
 
   gitOverview: (cwd) => ipcRenderer.invoke('git:overview', cwd),
   gitDiff: (args) => ipcRenderer.invoke('git:diff', args),
+  checkpointList: (cwd) => ipcRenderer.invoke('checkpoint:list', cwd),
+  checkpointDiff: (args) => ipcRenderer.invoke('checkpoint:diff', args),
+  checkpointPreview: (args) => ipcRenderer.invoke('checkpoint:preview', args),
+  checkpointRestore: (args) => ipcRenderer.invoke('checkpoint:restore', args),
 
   writeClipboard: (text) => ipcRenderer.invoke('clipboard:write', text),
   openFolder: (cwd) => ipcRenderer.invoke('shell:openFolder', cwd),

@@ -295,6 +295,22 @@ function createChatView(handlers) {
     const name = String(file || '').split(/[\\/]/).pop();
     return /\.md$/i.test(name) && /지시서|평가서|검증|instruction|eval/i.test(name);
   }
+  // 답변이 바꾼 파일의 요약. 누르면 오른쪽 변경 패널에서 그 답변을 보여 준다.
+  let lastTurn = null;
+  function showChanges(entry) {
+    if (!handlers.onChanges || !entry || !lastTurn || !lastTurn.isConnected) return;
+    const add = entry.files.reduce((sum, file) => sum + file.add, 0);
+    const del = entry.files.reduce((sum, file) => sum + file.del, 0);
+    const row = chatEl('button', 'turn-changes');
+    row.type = 'button';
+    row.dataset.tip = entry.files.map((file) => file.path).slice(0, 12).join('\n');
+    row.append(icon('file'), chatEl('span', '', `파일 ${entry.files.length}`), chatEl('span', 'add', `+${add}`), chatEl('span', 'del', `−${del}`));
+    row.addEventListener('click', () => handlers.onChanges(entry.id));
+    const stick = nearBottom();
+    lastTurn.append(row);
+    if (stick) scrollToEnd();
+  }
+
   function offerReview(file, title) {
     if (!handlers.onReview || !file) return;
     const key = file.toLowerCase();
@@ -572,6 +588,7 @@ function createChatView(handlers) {
     row.append(avatar, column);
     sink.append(row);
     turn = body;
+    lastTurn = body;
     return turn;
   }
 
@@ -975,6 +992,7 @@ function createChatView(handlers) {
     startPending,
     showTask,
     offerReview,
+    showChanges,
     removePending,
     clearPending,
     // 에이전트 이름과 색. 아바타와 강조 색에 쓴다.

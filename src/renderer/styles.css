@@ -3689,3 +3689,163 @@ body {
   --line-strong: #3a3a3a;
   --accent: #8fb0ff;
 }
+
+/* ---------- 오른쪽 패널: 변경 | Git ---------- */
+.side-tabs {
+  display: flex;
+  gap: 2px;
+}
+
+.side-tab {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.side-tab:hover {
+  color: var(--text);
+}
+
+.side-tab.active {
+  background: var(--tab-active);
+  color: var(--text);
+  font-weight: 600;
+}
+
+#toggle-git {
+  position: relative;
+}
+
+.git-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.cp-entry {
+  margin: 0 0 10px;
+  padding: 8px 8px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.cp-entry.restored {
+  border-style: dashed;
+}
+
+.cp-entry.flash {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.cp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 8px;
+  color: var(--muted);
+}
+
+.cp-entry.restored .cp-dot {
+  width: auto;
+  height: auto;
+  line-height: 1;
+}
+
+.cp-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.cp-undo {
+  flex: none;
+  width: 24px;
+  height: 22px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.cp-undo:hover {
+  color: var(--warn);
+}
+
+.cp-meta {
+  display: flex;
+  gap: 8px;
+  margin: 2px 0 6px 16px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.cp-meta .add,
+.cp-count.add,
+.turn-changes .add {
+  color: var(--add);
+}
+
+.cp-meta .del,
+.cp-count.del,
+.turn-changes .del {
+  color: var(--del);
+}
+
+.cp-entry .git-row {
+  padding-left: 4px;
+  padding-right: 4px;
+  border-radius: 6px;
+}
+
+.cp-dir {
+  color: var(--muted);
+}
+
+.cp-count {
+  flex: none;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 답변 끝의 변경 요약 */
+.turn-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0 2px;
+  padding: 3px 10px 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.turn-changes:hover {
+  background: var(--panel-2);
+}

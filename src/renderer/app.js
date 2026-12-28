@@ -31,6 +31,7 @@ const state = {
   harness: null, // hehehe 하네스 상태 { latest, installed: { global, claude }, outdated }
   collapsed: new Set(JSON.parse(localStorage.getItem('collapsedAgents') || '[]')), // 목록을 접어 둔 에이전트
   gitOpen: false,
+  sideTab: localStorage.getItem('sideTab') === 'git' ? 'git' : 'changes',
   gitSnapshot: '',
   diff: null, // { cwd, file }
   attachments: [], // 입력창에 붙인 이미지 [{ name, mediaType, data(base64) }]
@@ -518,6 +519,7 @@ function createPane(paneId) {
           { label: '에이전틱 검토', onClick: () => startReview(pane, full, anchor) },
         ]),
       onReview: (file, anchor, choose) => (choose ? showReviewOptions(anchor) : startReview(pane, file, anchor)),
+      onChanges: (id) => showChangeEntry(id),
       onOpenSubagent: (toolUseId, input) => openSubagentByTool(pane, toolUseId, input),
     });
     root.append(head, subStrip, buildPaneSearch(pane), pane.chat.root);
@@ -2280,6 +2282,17 @@ function handleQueueEvent(pane, event) {
     pane.chat.clearPending();
     return true;
   }
+  if (event.type === 'checkpoint') {
+    // 답변이 파일을 바꿨다: 답변 끝에 요약을 달고, 패널이 닫혀 있으면 버튼에 점을 찍는다.
+    pane.chat.showChanges(event.entry);
+    if (state.gitOpen) {
+      state.gitSnapshot = '';
+      refreshGit();
+    } else {
+      $('#git-badge').classList.remove('hidden');
+    }
+    return true;
+  }
   if (event.type === 'review_offer') {
     // 에이전트가 다른 에이전트에게 넘길 문서를 만들었다고 알렸다. 버튼만 보인다.
     pane.chat.offerReview(event.file, event.title || '');
@@ -3318,13 +3331,116 @@ async function refreshGit() {
     renderGit(null, null);
     return;
   }
-  const info = await deck.gitOverview(entry.cwd);
+  const tab = state.sideTab;
+  const info = tab === 'git' ? await deck.gitOverview(entry.cwd) : await deck.checkpointList(entry.cwd);
   const current = entryOf(state.focusedId);
-  if (!current || current.id !== entry.id || current.cwd !== entry.cwd) return; // 그 사이 선택이 바뀜
-  const snapshot = JSON.stringify([entry.cwd, entry.agentId, info]);
+  if (!current || current.id !== entry.id || current.cwd !== entry.cwd || tab !== state.sideTab) return; // 그 사이 선택이 바뀜
+  const snapshot = JSON.stringify([tab, entry.cwd, entry.agentId, info]);
   if (snapshot === state.gitSnapshot) return;
   state.gitSnapshot = snapshot;
-  renderGit(info, entry);
+  if (tab === 'git') renderGit(info, entry);
+  else renderChanges(info, entry);
+}
+
+// ---------- 변경 탭: 답변마다 바꾼 파일과 되돌리기 ----------
+
+function setSideTab(tab) {
+  state.sideTab = tab === 'git' ? 'git' : 'changes';
+  localStorage.setItem('sideTab', state.sideTab);
+  $('#tab-changes').classList.toggle('active', state.sideTab === 'changes');
+  $('#tab-git').classList.toggle('active', state.sideTab === 'git');
+  state.gitSnapshot = '';
+  refreshGit();
+}
+
+function renderChanges(entries, entry) {
+  const body = $('#git-body');
+  body.replaceChildren();
+  body.append(el('div', 'git-folder', entry.cwd));
+  if (!entries.length) {
+    body.append(el('div', 'git-empty', '답변이 파일을 바꾸면 여기에 나옵니다.'));
+    return;
+  }
+  for (const item of entries) {
+    const restored = item.kind === 'restore';
+    const card = el('div', `cp-entry ${restored ? 'restored' : ''}`);
+    card.dataset.id = item.id;
+    const head = el('div', 'cp-head');
+    const agent = state.config.agents.find((found) => found.id === item.agentId);
+    const dot = el('span', 'cp-dot', restored ? '↶' : '');
+    if (!restored) dot.style.background = agent ? agent.color : 'var(--muted)';
+    const title = el('span', 'cp-title', (restored ? '되돌림 · ' : '') + (item.title || (agent ? agent.name : '답변')));
+    title.title = item.title || '';
+    const add = item.files.reduce((sum, file) => sum + file.add, 0);
+    const del = item.files.reduce((sum, file) => sum + file.del, 0);
+    const undo = el('button', 'icon-btn cp-undo', '↶');
+    undo.type = 'button';
+    undo.title = restored ? '이 되돌리기 전으로 (되돌리기 취소)' : '이 답변 전으로 되돌리기';
+    undo.setAttribute('aria-label', undo.title);
+    undo.addEventListener('click', () => restoreCheckpoint(entry.cwd, item));
+    head.append(dot, title, undo);
+    const meta = el('div', 'cp-meta');
+    meta.append(el('span', '', relativeTime(item.at)), el('span', '', `파일 ${item.files.length}`), el('span', 'add', `+${add}`), el('span', 'del', `−${del}`));
+    card.append(head, meta);
+    for (const file of item.files) {
+      const row = el('div', 'git-row clickable');
+      const slash = file.path.lastIndexOf('/');
+      const name = el('span', 'git-path');
+      name.append(el('span', 'cp-dir', slash >= 0 ? file.path.slice(0, slash + 1) : ''), file.path.slice(slash + 1));
+      name.title = file.path;
+      row.append(
+        el('span', `git-code ${file.status === 'A' ? 'add' : file.status === 'D' ? 'del' : ''}`, file.status),
+        name,
+        el('span', 'cp-count add', file.add ? `+${file.add}` : ''),
+        el('span', 'cp-count del', file.del ? `−${file.del}` : ''),
+      );
+      row.addEventListener('click', () => openCheckpointDiff(entry.cwd, item, file));
+      card.append(row);
+    }
+    body.append(card);
+  }
+}
+
+async function restoreCheckpoint(cwd, item) {
+  const preview = await deck.checkpointPreview({ cwd, id: item.id });
+  if (preview.error) {
+    toast(preview.error);
+    return;
+  }
+  if (!preview.files.length) {
+    toast('이미 그 상태입니다.');
+    return;
+  }
+  const names = preview.files.slice(0, 8).map((file) => `  ${file.status === 'D' ? '삭제' : file.status === 'A' ? '복원' : '수정'}  ${file.path}`);
+  if (preview.files.length > 8) names.push(`  … 외 ${preview.files.length - 8}개`);
+  const ask = `파일 ${preview.files.length}개를 ${item.kind === 'restore' ? '되돌리기 전' : '이 답변 전'} 상태로 되돌릴까요?\n대화는 그대로이고 파일만 바뀝니다. 되돌린 뒤에도 다시 취소할 수 있습니다.\n\n${names.join('\n')}`;
+  if (!deck.confirm(ask)) return;
+  const result = await deck.checkpointRestore({ cwd, id: item.id });
+  if (result.error) toast(result.files ? `${result.error} (${result.files.length}개는 되돌렸습니다)` : result.error);
+  else toast(`파일 ${result.files.length}개를 되돌렸습니다.`);
+  state.gitSnapshot = '';
+  refreshGit();
+}
+
+// 대화의 변경 요약을 눌렀다: 패널을 열고 그 답변을 보여 준다.
+async function showChangeEntry(id) {
+  state.sideTab = 'changes';
+  localStorage.setItem('sideTab', 'changes');
+  $('#tab-changes').classList.add('active');
+  $('#tab-git').classList.remove('active');
+  state.gitSnapshot = '';
+  if (state.gitOpen) await refreshGit();
+  else setGitOpen(true);
+  for (let i = 0; i < 20 && !document.querySelector(`.cp-entry[data-id="${id}"]`); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  const card = document.querySelector(`.cp-entry[data-id="${id}"]`);
+  if (!card) return;
+  card.scrollIntoView({ block: 'nearest' });
+  card.classList.add('flash');
+  setTimeout(() => card.classList.remove('flash'), 1600);
+}
+
+function openCheckpointDiff(cwd, item, file) {
+  showDiff(file.path, { cwd, file: file.path, answer: true }, deck.checkpointDiff({ cwd, id: item.id, file: file.path }));
 }
 
 function setSideOpen(open) {
@@ -3339,18 +3455,24 @@ function setGitOpen(open) {
   $('#toggle-git').classList.toggle('active', open);
   localStorage.setItem('gitOpen', open ? '1' : '0');
   if (open) {
+    $('#git-badge').classList.add('hidden');
     state.gitSnapshot = '';
     refreshGit();
   }
 }
 
-async function openDiff(cwd, file) {
-  state.diff = { cwd, file: file.path };
-  $('#diff-title').textContent = file.path;
+function openDiff(cwd, file) {
+  return showDiff(file.path, { cwd, file: file.path }, deck.gitDiff({ cwd, file: file.path, untracked: file.untracked }));
+}
+
+async function showDiff(title, target, loading) {
+  state.diff = target;
+  $('#diff-title').textContent = title;
   const body = $('#diff-body');
   body.textContent = '불러오는 중…';
   $('#diff-modal').classList.remove('hidden');
-  const text = await deck.gitDiff({ cwd, file: file.path, untracked: file.untracked });
+  const text = (await loading.catch(() => '')) || '(변경 내용 없음)';
+  if (state.diff !== target) return; // 그 사이 다른 것을 열었다
   body.replaceChildren();
   for (const line of text.split('\n')) {
     let cls = '';
@@ -3385,6 +3507,10 @@ async function init() {
   });
   $('#toggle-git').addEventListener('click', () => setGitOpen(!state.gitOpen));
   $('#git-close').addEventListener('click', () => setGitOpen(false));
+  $('#tab-changes').addEventListener('click', () => setSideTab('changes'));
+  $('#tab-git').addEventListener('click', () => setSideTab('git'));
+  $('#tab-changes').classList.toggle('active', state.sideTab === 'changes');
+  $('#tab-git').classList.toggle('active', state.sideTab === 'git');
   $('#toggle-side').addEventListener('click', () => setSideOpen($('#app').classList.contains('side-closed')));
   setSideOpen(localStorage.getItem('sideOpen') !== '0');
   window.addEventListener('keydown', (e) => {
@@ -3542,7 +3668,7 @@ async function init() {
   $('#diff-ask').addEventListener('click', () => {
     const diff = state.diff;
     closeDiff();
-    if (diff) fillPrompt(`\`${diff.file}\` 파일의 커밋되지 않은 변경 사항(git diff)을 리뷰해줘.`);
+    if (diff) fillPrompt(diff.answer ? `\`${diff.file}\` 파일에 방금 한 변경을 다시 검토해줘.` : `\`${diff.file}\` 파일의 커밋되지 않은 변경 사항(git diff)을 리뷰해줘.`);
   });
   $('#diff-modal').addEventListener('mousedown', (e) => {
     if (e.target === $('#diff-modal')) closeDiff();
