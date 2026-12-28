@@ -251,6 +251,7 @@ function applyTheme(id, save) {
   $('#hljs-dark').disabled = light;
   $('#hljs-light').disabled = !light;
   for (const pane of state.panes.values()) if (pane.term) pane.term.options.theme = termTheme();
+  redrawMermaid();
   if (save) {
     deck
       .setTheme({ id: theme.id, bar: { bg: cssColor('--bg'), color: cssColor('--panel'), symbol: cssColor('--muted') } })

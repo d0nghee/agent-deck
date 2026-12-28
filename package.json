@@ -15,7 +15,8 @@
   "devDependencies": {
     "@electron/packager": "^18.4.4",
     "electron": "^41.7.1",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "mermaid": "^13.0.0"
   },
   "dependencies": {
     "@highlightjs/cdn-assets": "^11.12.0",

@@ -1,4 +1,4 @@
-/* global marked, DOMPurify, hljs, deck */
+/* global marked, DOMPurify, hljs, mermaid, deck */
 'use strict';
 
 // 채팅 화면: 드라이버 이벤트를 말풍선, 마크다운 답변, 접히는 도구 카드, 허용/거부 버튼으로 그린다.
@@ -58,6 +58,52 @@ function renderMarkdown(text) {
   return DOMPurify.sanitize(html, { FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe'] });
 }
 
+// 머메이드 코드 블록은 그림으로 바꿔 보여 준다. 그린 결과는 원문별로 기억해 두어
+// 응답이 흘러나오는 동안 같은 블록을 다시 그릴 때 깜빡이지 않게 한다.
+// 문법이 틀렸거나 아직 다 오지 않은 코드는 코드 그대로 둔다.
+const mermaidCache = new Map();
+let mermaidCount = 0;
+
+function mermaidTheme() {
+  return document.documentElement.dataset.theme === 'light' ? 'default' : 'dark';
+}
+
+async function mermaidSvg(source) {
+  const theme = mermaidTheme();
+  const key = `${theme}\n${source}`;
+  if (mermaidCache.has(key)) return mermaidCache.get(key);
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    suppressErrorRendering: true,
+    theme,
+    fontFamily: 'inherit',
+  });
+  if (!(await mermaid.parse(source, { suppressErrors: true }))) return '';
+  const { svg } = await mermaid.render(`mermaid-${(mermaidCount += 1)}`, source);
+  if (mermaidCache.size >= 60) mermaidCache.delete(mermaidCache.keys().next().value);
+  mermaidCache.set(key, svg);
+  return svg;
+}
+
+function drawMermaid(box) {
+  const source = box.mermaidSource;
+  const show = (svg) => {
+    if (!svg || box.mermaidSource !== source) return;
+    box.querySelector('.mermaid-view').innerHTML = svg;
+    box.classList.add('has-diagram');
+  };
+  const ready = mermaidCache.get(`${mermaidTheme()}\n${source}`);
+  if (ready) show(ready);
+  else mermaidSvg(source).then(show, () => {});
+}
+
+// 색상 테마가 바뀌면 화면에 있는 그림을 새 색으로 다시 그린다.
+function redrawMermaid() {
+  if (!window.mermaid) return;
+  for (const box of document.querySelectorAll('.mermaid-box')) drawMermaid(box);
+}
+
 // 마크다운을 그린 뒤 코드 블록에 언어 표시, 복사 버튼, 문법 강조를 입힌다.
 function fillMarkdown(node, text) {
   node.innerHTML = renderMarkdown(text);
@@ -82,9 +128,22 @@ function fillMarkdown(node, text) {
         copy.textContent = '복사';
       }, 1200);
     });
-    bar.append(chatEl('span', 'code-lang', language || '코드'), copy);
+    bar.append(chatEl('span', 'code-lang', language || '코드'));
     pre.replaceWith(box);
-    box.append(bar, pre);
+    if (language === 'mermaid' && window.mermaid && code.textContent.trim()) {
+      const toggle = chatEl('button', 'code-copy mermaid-toggle', '코드');
+      toggle.addEventListener('click', () => {
+        toggle.textContent = box.classList.toggle('as-code') ? '그림' : '코드';
+      });
+      bar.append(toggle);
+      box.classList.add('mermaid-box');
+      box.mermaidSource = code.textContent;
+      box.append(bar, chatEl('div', 'mermaid-view'), pre);
+      drawMermaid(box);
+    } else {
+      box.append(bar, pre);
+    }
+    bar.append(copy);
   }
 }
 

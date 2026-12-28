@@ -1832,6 +1832,35 @@ body.pane-dragging * {
   cursor: pointer;
 }
 
+.code-bar .code-lang {
+  margin-right: auto;
+}
+
+.mermaid-toggle,
+.mermaid-view {
+  display: none;
+}
+
+.mermaid-box.has-diagram .mermaid-toggle {
+  display: inline-block;
+}
+
+.mermaid-box.has-diagram:not(.as-code) .mermaid-view {
+  display: block;
+  padding: 14px;
+  overflow: auto;
+  text-align: center;
+}
+
+.mermaid-box.has-diagram:not(.as-code) pre {
+  display: none;
+}
+
+.mermaid-view svg {
+  max-width: 100%;
+  height: auto;
+}
+
 .code-copy:hover {
   background: var(--panel-2);
   color: var(--text);
