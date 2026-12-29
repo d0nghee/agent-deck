@@ -402,8 +402,6 @@ function createPane(paneId) {
   const modelSelect = el('select', 'pane-mode pane-model hidden');
   modelSelect.setAttribute('aria-label', '모델');
   const effortSelect = el('select', 'pane-mode pane-effort hidden');
-  effortSelect.setAttribute('aria-label', '추론 노력');
-  effortSelect.title = '추론 노력';
   const fastToggle = el('button', 'pane-fast hidden', '⚡');
   fastToggle.type = 'button';
   const status = el('span', 'pane-state', '');
@@ -1049,14 +1047,19 @@ function renderTuning(pane, agent, entry) {
   pane.effortSelect.classList.toggle('hidden', !info);
   pane.fastToggle.classList.toggle('hidden', !info);
   if (!info) return;
+  // CLI가 쓰는 말에 맞춘다: Codex는 추론, Claude는 노력.
+  const word = family === 'codex' ? '추론' : '노력';
+  pane.effortSelect.dataset.word = word;
+  pane.effortSelect.title = `${word} 수준`;
+  pane.effortSelect.setAttribute('aria-label', `${word} 수준`);
   const levels = (entry.model && info.byModel && info.byModel[entry.model]) || info.efforts || [];
   const list = ['', ...levels];
   if (entry.effort && !list.includes(entry.effort)) list.push(entry.effort);
-  const wanted = list.join('|');
+  const wanted = `${word}:${list.join('|')}`;
   if (pane.effortSelect.dataset.levels !== wanted) {
     pane.effortSelect.replaceChildren(
       ...list.map((id) => {
-        const option = el('option', '', id ? EFFORT_LABELS[id] || id : '기본 노력');
+        const option = el('option', '', id ? EFFORT_LABELS[id] || id : `기본 ${word}`);
         option.value = id;
         return option;
       }),
@@ -1084,7 +1087,7 @@ async function changeTuning(pane, change) {
   if (!entry) return;
   renderTuning(pane, agentOf(entry.agentId), entry);
   if (!pane.chat) return;
-  if ((entry.effort || '') !== previous.effort) noteSelection(pane, pane.effortSelect, '추론 노력');
+  if ((entry.effort || '') !== previous.effort) noteSelection(pane, pane.effortSelect, pane.effortSelect.dataset.word || '노력');
   if (Boolean(entry.fast) !== previous.fast) {
     const time = new Date().toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
     pane.chat.note(`고속 모드: ${entry.fast ? '켬' : '끔'} · ${time}`);
