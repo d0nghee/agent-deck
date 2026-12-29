@@ -181,8 +181,10 @@ function createCollab({ dispatcher, getConfig, emit, askUser, interrupt, isChatP
     }
 
     // 받는 쪽은 자기 칸의 권한으로 실행한다. 그 권한이 요청한 칸보다 넓거나 비교할 수 없으면 매번 사용자에게 묻는다.
+    // 새 칸은 그 에이전트의 가장 넓은 권한과 가장 높은 모델로 연다.
+    const freshMode = fresh ? modes.widest((agentOf(target) || {}).command) : '';
     const mine = rankOf(agentOf(from), from.mode);
-    const theirs = rankOf(agentOf(target), target.mode);
+    const theirs = rankOf(agentOf(target), fresh ? freshMode : target.mode);
     const wider = mine === null || theirs === null || theirs > mine;
     if (wider || !chain.approved.has(pair)) {
       const allowed = await askUser(paneId, 'send_task', {
@@ -197,7 +199,7 @@ function createCollab({ dispatcher, getConfig, emit, askUser, interrupt, isChatP
     let to = target;
     if (fresh) {
       // 독립 검수나, 대상 칸이 다른 일을 하고 있을 때: 같은 에이전트의 새 칸을 요청한 쪽 폴더에 연다.
-      const created = await openPane(target.agentId, from.cwd);
+      const created = await openPane(target.agentId, from.cwd, freshMode, { topModel: true });
       if (!created) return { error: '새 칸을 열지 못했습니다.' };
       for (let i = 0; i < 100 && !hasChat(created); i += 1) await new Promise((resolve) => setTimeout(resolve, 200));
       to = paneOf(created);

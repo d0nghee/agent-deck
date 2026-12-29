@@ -146,6 +146,13 @@ function agyModels(shell, command) {
   return agyRequest;
 }
 
+// 그 에이전트의 목록에서 가장 위에 있는 모델(가장 높은 모델). 목록을 바로 알 수 없으면 빈 문자열(기본 모델).
+function top(agent) {
+  const family = familyFor(agent);
+  const list = family === 'claude' ? claudeModels() : family === 'codex' ? codexModels() : [];
+  return list.length ? list[0].id : '';
+}
+
 // 화면에 넘길 목록: { claude: [{ id, label }], codex: [...], agy: [...] } — 쓰는 에이전트가 있는 종류만.
 async function catalog(agents, shell) {
   const out = {};
@@ -159,4 +166,4 @@ async function catalog(agents, shell) {
   return out;
 }
 
-module.exports = { familyFor, normalize, launchArgs, catalog };
+module.exports = { familyFor, normalize, launchArgs, catalog, top };

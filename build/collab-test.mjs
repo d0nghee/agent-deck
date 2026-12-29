@@ -58,11 +58,11 @@ function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null } = {
     isChatPane: (pane) => pane.view === 'chat',
     hasChat: () => true,
     // 새 칸: 검토 버튼이 여는 칸(R1, R2, …). 권한(mode)도 기록한다.
-    openPane: (agentId, dir, mode) => {
+    openPane: (agentId, dir, mode, options = {}) => {
       if (!config.agents.some((a) => a.id === agentId)) return null;
       opened += 1;
       const id = `R${opened}`;
-      config.panes.push({ id, agentId, cwd: dir, view: 'chat', mode: mode ?? '', conversationId: null });
+      config.panes.push({ id, agentId, cwd: dir, view: 'chat', mode: mode ?? '', topModel: Boolean(options.topModel), conversationId: null });
       return id;
     },
     probeUsage: probe,
@@ -166,6 +166,22 @@ function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null } = {
   await tick();
   await t.tool('A', 'send_task', { target: 'B', instruction: 'b' });
   assert.equal(t.asked.length, 2, '매번 묻는다');
+}
+
+// 5-1) 새 칸에 맡기면 그 에이전트의 가장 넓은 권한과 가장 높은 모델로 열고, 요청한 칸보다 넓으면 경고를 붙여 묻는다.
+{
+  const t = setup({ modes: { A: '', B: 'read-only' } });
+  t.user('A', 'x');
+  await t.tool('A', 'send_task', { target: 'B', instruction: 'a', where: 'new' });
+  const made = t.config.panes.find((pane) => pane.id === 'R1');
+  assert.deepEqual([made.agentId, made.mode, made.topModel], ['codex', 'danger-full-access', true], '대상 칸의 권한이 아니라 가장 넓은 권한으로 연다');
+  assert.ok(t.asked[0].input['주의'], '요청한 칸보다 넓으므로 경고가 붙는다');
+  assert.equal(t.sent[t.sent.length - 1].paneId, 'R1', '작업은 새 칸으로 간다');
+
+  const wide = setup({ modes: { A: 'auto', B: 'read-only' } });
+  wide.user('A', 'x');
+  await wide.tool('A', 'send_task', { target: 'B', instruction: 'a', where: 'new' });
+  assert.equal(wide.asked[0].input['주의'], undefined, '요청한 칸도 그만큼 넓으면 경고는 없다');
 }
 
 // 6) 서로 기다림 차단: B가 A의 작업을 하는 중에 A에게 되넘길 수 없다.

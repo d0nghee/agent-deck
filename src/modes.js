@@ -70,6 +70,13 @@ function launchArgs(command, mode) {
   return family ? family.launchArgs(normalize(command, mode)) : [];
 }
 
+// 그 CLI에서 고를 수 있는 가장 넓은 모드. 다른 에이전트가 맡긴 작업을 새 칸에서 할 때 기본으로 쓴다.
+const WIDEST = { claude: 'auto', codex: 'danger-full-access', agy: 'auto' };
+
+function widest(command) {
+  return WIDEST[familyOf(command)] || '';
+}
+
 // 화면에 넘길 목록: { claude: { modes, fallback }, ... }
 function catalog() {
   return Object.fromEntries(
@@ -77,4 +84,4 @@ function catalog() {
   );
 }
 
-module.exports = { familyOf, normalize, launchArgs, catalog };
+module.exports = { familyOf, normalize, launchArgs, catalog, widest };

@@ -1366,9 +1366,15 @@ app.whenReady().then(() => {
     // Codex는 요청을 쓰지 않고 계정에 사용량을 물을 수 있다(자동으로 이어 가기 직전에 본다).
     probeUsage: (agent) => probeCodexLimits({ shell: config.shell, command: agent.command, extraEnv: accounts.envFor(agent) }),
     // 새 칸을 열고 화면에 알린다. 화면이 그 칸의 채팅을 열 때까지 부른 쪽이 기다린다.
-    openPane: (agentId, cwd, mode) => {
+    openPane: (agentId, cwd, mode, options = {}) => {
       try {
         const pane = addPane(agentId, cwd, mode);
+        // 맡긴 작업의 새 칸은 가장 높은 모델로 연다.
+        if (options.topModel) {
+          const agent = config.agents.find((a) => a.id === agentId);
+          pane.model = models.normalize(agent, models.top(agent));
+          saveConfig();
+        }
         send('config:changed', config);
         return pane.id;
       } catch {
