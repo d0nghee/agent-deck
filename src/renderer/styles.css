@@ -3620,8 +3620,29 @@ body {
   box-shadow: none;
 }
 
+/* 포커스된 칸: 테두리와 위쪽 줄을 강조색으로 두르고, 나머지 칸의 탭은 흐리게 둔다. */
+.pane.focused {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.pane.focused .pane-tabs {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+
 .pane.focused .pane-tab.active {
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
+
+.pane.focused .pane-tab.active .pane-tab-close {
+  color: inherit;
+}
+
+.pane:not(.focused) .pane-tab.active {
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 @container (max-width: 640px) {
