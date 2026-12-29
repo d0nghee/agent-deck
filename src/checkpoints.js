@@ -249,7 +249,8 @@ function createCheckpoints({ dir, gitBin = 'git', snapshotTimeout = 20000, now =
   }
 
   // 턴이 끝났을 때 부른다. 바뀐 파일이 있으면 기록하고 항목을 돌려준다. 없으면 null.
-  async function end(id) {
+  // extra.conversationId: 턴이 끝난 시점의 대화 ID(화면에서 대화 이름을 찾는 데 쓴다).
+  async function end(id, extra = {}) {
     const item = pending.get(id);
     if (!item || !item.before) {
       pending.delete(id);
@@ -272,6 +273,7 @@ function createCheckpoints({ dir, gitBin = 'git', snapshotTimeout = 20000, now =
           paneId: clip(item.meta.paneId, 40),
           agentId: clip(item.meta.agentId, 40),
           title: clip(item.meta.title, 120),
+          conversationId: clip(extra.conversationId, 80),
           before: item.before,
           after,
           files,
@@ -291,7 +293,7 @@ function createCheckpoints({ dir, gitBin = 'git', snapshotTimeout = 20000, now =
     if (item && item.before) await queued(item.root, () => dropRefs({ root: item.root, shadow: item.shadow }, id)).catch(() => {});
   }
 
-  const publicEntry = ({ id, kind, at, paneId, agentId, title, files }) => ({ id, kind, at, paneId, agentId, title, files });
+  const publicEntry = ({ id, kind, at, paneId, agentId, title, conversationId, files }) => ({ id, kind, at, paneId, agentId, title, conversationId: conversationId || '', files });
 
   // 이 폴더의 기록(최근 것이 먼저).
   async function list(cwd) {

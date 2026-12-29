@@ -577,7 +577,10 @@ function finishCheckpoint(paneId) {
   if (!turn) return;
   turnCheckpoints.delete(paneId);
   turn.started
-    .then((id) => (id ? checkpoints.end(id) : null))
+    .then((id) => {
+      const pane = config.panes.find((found) => found.id === paneId);
+      return id ? checkpoints.end(id, { conversationId: (pane && pane.conversationId) || '' }) : null;
+    })
     .then((entry) => {
       if (entry) send('chat:event', { paneId, event: { type: 'checkpoint', entry, cwd: turn.cwd } });
     })

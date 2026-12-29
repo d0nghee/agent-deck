@@ -3831,6 +3831,19 @@ body {
   color: var(--muted);
 }
 
+.cp-meta > span {
+  flex: none;
+}
+
+.cp-meta > .cp-talk {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
 .cp-agent {
   font-weight: 600;
   max-width: 45%;

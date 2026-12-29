@@ -174,9 +174,11 @@ try {
   // 하위 폴더에서 열어도 저장소 전체를 본다
   const idSub = await cp.begin(path.join(root, '한글 폴더'), { paneId: 'p1' });
   write(root, 'a.txt', 'from sub\n');
-  const eSub = await cp.end(idSub);
+  const eSub = await cp.end(idSub, { conversationId: 'conv-1' });
   assert.deepEqual(eSub.files.map((f) => f.path), ['a.txt']);
   assert.equal((await cp.list(root))[0].id, eSub.id);
+  assert.equal(eSub.conversationId, 'conv-1');
+  assert.equal((await cp.list(root))[0].conversationId, 'conv-1', '대화 ID가 기록에 남는다');
   ok('하위 폴더의 칸도 저장소 맨 위를 기준으로 한다');
 
   // 기록은 40개까지만

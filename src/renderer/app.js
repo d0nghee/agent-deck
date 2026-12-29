@@ -3386,6 +3386,16 @@ function renderChanges(entries, entry) {
       who.style.color = agent.color;
       meta.append(who);
     }
+    // 대화 이름: 기록에 남은 대화 ID로 찾고, 예전 기록은 그 칸의 지금 대화 이름을 쓴다.
+    const history = item.conversationId && (state.history || []).find((found) => found.id === item.conversationId);
+    const talk = item.conversationId
+      ? titleOf({ id: item.conversationId, title: history ? history.title : '' }) || ''
+      : conversationTitle(entryOf(item.paneId));
+    if (talk) {
+      const name = el('span', 'cp-talk', talk);
+      name.title = talk;
+      meta.append(name);
+    }
     meta.append(el('span', '', relativeTime(item.at)), el('span', '', `파일 ${item.files.length}`), el('span', 'add', `+${add}`), el('span', 'del', `−${del}`));
     card.append(head, meta);
     for (const file of item.files) {
