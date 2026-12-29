@@ -14,7 +14,7 @@ const { createCollab, verdictOf, rankOf, isBriefName } = require('../src/collab.
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null } = {}) {
+function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null, auto = false } = {}) {
   const config = {
     agents: [
       { id: 'claude', name: 'Claude', command: 'claude', history: 'claude' },
@@ -50,6 +50,7 @@ function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null } = {
     dispatcher,
     getConfig: () => config,
     emit: (paneId, event) => events.push({ paneId, ...event }),
+    autoAllow: () => auto,
     askUser: async (paneId, toolName, input) => {
       asked.push({ paneId, input });
       return answers.length ? answers.shift() : true;
@@ -182,6 +183,25 @@ function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null } = {
   wide.user('A', 'x');
   await wide.tool('A', 'send_task', { target: 'B', instruction: 'a', where: 'new' });
   assert.equal(wide.asked[0].input['주의'], undefined, '요청한 칸도 그만큼 넓으면 경고는 없다');
+}
+
+// 5-2) '항상 허용'을 켜 두면 권한이 더 넓은 칸으로 넘겨도 묻지 않는다. 횟수 제한은 그대로다.
+{
+  const t = setup({ modes: { A: 'plan', B: 'danger-full-access' }, auto: true });
+  t.user('A', 'x');
+  const r = await t.tool('A', 'send_task', { target: 'B', instruction: 'a' });
+  assert.equal(r.task, '#1');
+  assert.equal(t.asked.length, 0, '묻지 않는다');
+  assert.equal(t.sent.at(-1).paneId, 'B');
+  let last = r;
+  for (let i = 0; i < 12 && !last.error; i += 1) {
+    t.answer('A', '넘겼습니다'); // A의 턴이 끝나고, 결과가 오면 그 결과로 다음 턴이 시작된다
+    t.answer('B', '판정: 실패');
+    await tick();
+    last = await t.tool('A', 'send_task', { target: 'B', instruction: 'again' });
+  }
+  assert.match(String(last.error), /횟수/, '자동으로 넘길 수 있는 횟수는 여전히 제한된다');
+  assert.equal(t.asked.length, 0);
 }
 
 // 6) 서로 기다림 차단: B가 A의 작업을 하는 중에 A에게 되넘길 수 없다.

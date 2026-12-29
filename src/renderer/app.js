@@ -487,6 +487,7 @@ function createPane(paneId) {
   if (isChat) {
     pane.chat = createChatView({
       onPermission: (requestId, allow) => deck.answerPermission({ requestId, allow }),
+      onAlwaysAllow: () => setCollabAuto(true),
       onInterrupt: () => deck.interruptChat(paneId),
       // 위로 스크롤하면 대화의 앞부분을 이어서 불러온다.
       onLoadEarlier: (before) => {
@@ -1507,6 +1508,10 @@ function menuItems(name, anchor) {
           toast(`CLI 자동 업데이트를 ${config.autoUpdate ? '켰습니다' : '껐습니다'}.`);
         },
       },
+      {
+        label: `작업 넘기기 전에 묻기: ${state.config.collabAuto ? '꺼짐' : '켜짐'}`,
+        onClick: () => setCollabAuto(!state.config.collabAuto),
+      },
       null,
       // 하네스: 상태 설명 없이 할 수 있는 일만 보여 준다(새 버전이 있으면 '업데이트'로 바뀐다).
       ...Object.entries(HARNESS_SCOPES).map(([scope, label]) => {
@@ -1697,6 +1702,17 @@ function openSubagent(pane, sub) {
   if (!entry) return;
   if (pane.chat) openSubTab(pane, sub);
   else showSubagent(agentOf(entry.agentId), entry.conversationId, sub);
+}
+
+// 에이전트끼리 작업을 넘길 때 묻지 않게 하거나(참) 다시 묻게 한다.
+async function setCollabAuto(enabled) {
+  try {
+    const config = await deck.setCollabAuto(Boolean(enabled));
+    state.config.collabAuto = config.collabAuto;
+    toast(config.collabAuto ? '작업 넘기기를 묻지 않습니다. 에이전트 메뉴에서 되돌릴 수 있습니다.' : '작업 넘기기 전에 다시 묻습니다.');
+  } catch (error) {
+    toast(errorText(error));
+  }
 }
 
 // ---------- 하위 에이전트 탭 ----------

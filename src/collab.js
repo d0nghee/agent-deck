@@ -83,7 +83,8 @@ function firstLine(text, max = 60) {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-function createCollab({ dispatcher, getConfig, emit, askUser, interrupt, isChatPane, openPane, hasChat, resultDir, probeUsage, canChat }) {
+// autoAllow(): 사용자가 작업 넘기기를 '항상 허용'으로 해 두었는지. 참이면 넘길 때 묻지 않는다(횟수 제한은 그대로).
+function createCollab({ dispatcher, getConfig, emit, askUser, interrupt, isChatPane, openPane, hasChat, resultDir, probeUsage, canChat, autoAllow = () => false }) {
   const tasks = new Map(); // id -> 작업
   const chains = new Map(); // chainId -> { approved: Set('from>to'), rounds: Map('from>to' -> n), reviewId? }
   const reviews = new Map(); // id -> 버튼으로 시작한 검토
@@ -194,7 +195,7 @@ function createCollab({ dispatcher, getConfig, emit, askUser, interrupt, isChatP
     const mine = rankOf(agentOf(from), from.mode);
     const theirs = rankOf(agentOf(dest), opens ? freshMode : dest.mode);
     const wider = mine === null || theirs === null || theirs > mine;
-    if (wider || !chain.approved.has(pair)) {
+    if (!autoAllow() && (wider || !chain.approved.has(pair))) {
       const allowed = await askUser(paneId, 'send_task', {
         to: labelOf(dest) + (opens ? ' (새 칸)' : reuse ? ' (전에 연 칸)' : ''),
         instruction: instruction.length > 1200 ? `${instruction.slice(0, 1200)}…` : instruction,

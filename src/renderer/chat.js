@@ -1002,6 +1002,16 @@ function createChatView(handlers) {
     allow.addEventListener('click', () => settle(true));
     deny.addEventListener('click', () => settle(false));
     actions.append(allow, deny);
+    // 에이전트끼리 작업 넘기기는 앞으로 묻지 않게 할 수 있다.
+    if (event.toolName === 'send_task' && handlers.onAlwaysAllow) {
+      const always = chatEl('button', 'btn ghost small', '항상 허용');
+      always.title = '앞으로 에이전트끼리 작업을 넘길 때 묻지 않습니다. 에이전트 메뉴에서 다시 켤 수 있습니다.';
+      always.addEventListener('click', () => {
+        handlers.onAlwaysAllow();
+        settle(true);
+      });
+      actions.append(always);
+    }
     card.append(actions);
     permissions.set(event.requestId, { card, actions });
     append(card);

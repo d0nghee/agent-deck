@@ -329,6 +329,8 @@ function loadConfig() {
     trayHintShown: Boolean(raw.trayHintShown),
     // 앱을 켤 때 CLI 새 버전을 확인해 설치할지, 마지막으로 확인한 시각
     autoUpdate: raw.autoUpdate !== false,
+    // 에이전트끼리 작업을 넘길 때 묻지 않는다(사용자가 '항상 허용'을 골랐을 때만 켜진다).
+    collabAuto: raw.collabAuto === true,
     lastUpdateCheck: Number(raw.lastUpdateCheck) || 0,
     // 이 앱이 직접 시작한 대화의 ID. 프로그램이 실행한 대화 중 '내 것'과 '다른 도구의 것'을 가르는 데 쓴다.
     ownConversations: Array.isArray(raw.ownConversations) ? raw.ownConversations.filter(isResumeId).slice(-500) : [],
@@ -1007,6 +1009,11 @@ function registerIpc() {
   });
   ipcMain.handle('harness:install', (_e, scope) => harness.install(config.shell, scope));
 
+  ipcMain.handle('settings:setCollabAuto', (_e, enabled) => {
+    config.collabAuto = enabled === true;
+    saveConfig();
+    return config;
+  });
   ipcMain.handle('settings:setAutoUpdate', (_e, enabled) => {
     config.autoUpdate = Boolean(enabled);
     saveConfig();
@@ -1358,6 +1365,7 @@ app.whenReady().then(() => {
     getConfig: () => config,
     emit: (paneId, event) => send('chat:event', { paneId, event }),
     askUser: (paneId, toolName, input) => chatManager.askUser(paneId, toolName, input),
+    autoAllow: () => config.collabAuto === true,
     interrupt: (paneId) => chatManager.interrupt(paneId),
     isChatPane: (pane) => pane.view === 'chat' && supportsChat(config.agents.find((a) => a.id === pane.agentId)),
     hasChat: (paneId) => chatManager.has(paneId),
