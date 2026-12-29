@@ -3381,6 +3381,11 @@ function renderChanges(entries, entry) {
     undo.addEventListener('click', () => restoreCheckpoint(entry.cwd, item));
     head.append(dot, title, undo);
     const meta = el('div', 'cp-meta');
+    if (agent) {
+      const who = el('span', 'cp-agent', agent.name);
+      who.style.color = agent.color;
+      meta.append(who);
+    }
     meta.append(el('span', '', relativeTime(item.at)), el('span', '', `파일 ${item.files.length}`), el('span', 'add', `+${add}`), el('span', 'del', `−${del}`));
     card.append(head, meta);
     for (const file of item.files) {

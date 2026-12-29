@@ -3831,6 +3831,14 @@ body {
   color: var(--muted);
 }
 
+.cp-agent {
+  font-weight: 600;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cp-meta .add,
 .cp-count.add,
 .turn-changes .add {
