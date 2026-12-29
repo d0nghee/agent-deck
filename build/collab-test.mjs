@@ -290,6 +290,24 @@ function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null } = {
   assert.ok(!moved.sent.some((m) => m.paneId === 'A' && m.text.includes('작업 결과')));
 }
 
+// 8-1b) 중단 단추 없이, 작업 중인 칸에 사용자가 메시지로 끼어든 경우에도 그 턴의 답이 요청한 쪽으로 돌아간다.
+{
+  const t = setup();
+  t.user('A', 'x');
+  await t.tool('A', 'send_task', { target: 'B', instruction: 'a' });
+  t.answer('A', 'ok');
+  const mine = t.user('B', '어떤 모델로 작업 중이야?'); // B는 작업 중이라 대기열에 들어간다
+  assert.equal(mine.queued, true);
+  assert.equal(t.dispatcher.intercept('B', mine.id), true);
+  t.answer('B', '', '중단했습니다.'); // 끼어들기가 작업 턴을 멈춘다
+  await tick();
+  assert.equal(t.last('A').status, 'running', '끼어든 메시지가 작업을 이어 간다');
+  t.answer('B', '판정: 통과\n모델은 X이고 평가를 마쳤습니다');
+  await tick();
+  assert.equal(t.sent.at(-1).paneId, 'A');
+  assert.match(t.sent.at(-1).text, /작업 결과 #1 .*판정: 통과/);
+}
+
 // 8-2) 새 칸에 다시 맡기면 전에 연 칸의 대화를 이어 쓴다. 그 칸이 바쁘거나 닫혔으면 새로 연다.
 {
   const t = setup({ modes: { A: 'auto' } });
