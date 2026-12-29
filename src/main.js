@@ -15,6 +15,7 @@ const { cliEnv } = require('./env');
 const { createChatManager, chatKind } = require('./chat');
 const modes = require('./modes');
 const models = require('./models');
+const tuning = require('./tuning');
 const fileLinks = require('./file-links');
 const appUpdate = require('./app-update');
 const shells = require('./shell');
@@ -249,6 +250,9 @@ function cleanPanes(list, agents) {
       // 예전 설정의 sandbox(Codex 허용 범위)는 mode로 옮긴다. 그 CLI에 없는 값은 기본값이 된다.
       mode: modes.normalize(agent.command, item.mode !== undefined ? item.mode : item.sandbox),
       model: models.normalize(agent, item.model),
+      // 추론 노력과 고속 모드(채팅 칸에서 쓴다). 비어 있으면 그 CLI의 설정을 따른다.
+      effort: tuning.normalizeEffort(agent, item.effort),
+      fast: tuning.normalizeFast(agent, item.fast),
       // 같은 값을 가진 칸들은 화면에서 한 자리(섹션)에 탭으로 겹쳐 보인다.
       group: typeof item.group === 'string' ? item.group.slice(0, 40) : '',
     });
@@ -378,6 +382,8 @@ function addPane(agentId, cwd, mode, tab) {
     // 검토 버튼이 여는 칸은 사용자가 버튼에서 고른 권한으로 연다. 그 밖에는 그 CLI의 기본 모드다.
     mode: modes.normalize(agent.command, mode),
     model: '',
+    effort: '',
+    fast: false,
     group: '',
   };
   // tab: { of, model } — 그 칸과 같은 섹션에 탭으로 연다. 섹션의 마지막 탭 바로 뒤에 둔다.
@@ -385,7 +391,11 @@ function addPane(agentId, cwd, mode, tab) {
   if (sibling) {
     if (!sibling.group) sibling.group = sibling.id;
     pane.group = sibling.group;
-    if (sibling.agentId === agentId) pane.model = models.normalize(agent, tab.model);
+    if (sibling.agentId === agentId) {
+      pane.model = models.normalize(agent, tab.model);
+      pane.effort = tuning.normalizeEffort(agent, sibling.effort);
+      pane.fast = tuning.normalizeFast(agent, sibling.fast);
+    }
     let last = config.panes.indexOf(sibling);
     config.panes.forEach((p, index) => {
       if (p.group === sibling.group) last = index;
@@ -873,6 +883,22 @@ function registerIpc() {
     return config;
   });
   ipcMain.handle('models:catalog', () => models.catalog(config.agents, config.shell));
+
+  // 칸의 추론 노력·고속 모드를 바꾼다. 준 값만 바꾸고, 적용 시점은 모드와 같다.
+  ipcMain.handle('pane:setTuning', (_e, { paneId, effort, fast }) => {
+    const pane = findPane(paneId);
+    const agent = config.agents.find((a) => a.id === pane.agentId);
+    const nextEffort = effort === undefined ? pane.effort || '' : tuning.normalizeEffort(agent, effort);
+    const nextFast = fast === undefined ? Boolean(pane.fast) : tuning.normalizeFast(agent, fast);
+    if ((pane.effort || '') !== nextEffort || Boolean(pane.fast) !== nextFast) {
+      pane.effort = nextEffort;
+      pane.fast = nextFast;
+      saveConfig();
+      chatManager.modeChanged(paneId);
+    }
+    return config;
+  });
+  ipcMain.handle('tuning:catalog', () => tuning.catalog(config.agents));
 
   // 채팅 칸을 연다: 대화를 바꾸거나(resumeId) 새 대화로 비우고, 예전 대화면 그 내용을 돌려준다.
   // resumeLatest: 대화 ID를 모르는 채로 그 폴더의 가장 최근 대화를 이어 연다(Antigravity).

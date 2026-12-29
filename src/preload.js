@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('deck', {
   modeCatalog: () => ipcRenderer.invoke('modes:catalog'),
   setPaneModel: (args) => ipcRenderer.invoke('pane:setModel', args),
   modelCatalog: () => ipcRenderer.invoke('models:catalog'),
+  setPaneTuning: (args) => ipcRenderer.invoke('pane:setTuning', args),
+  tuningCatalog: () => ipcRenderer.invoke('tuning:catalog'),
 
   openChat: (args) => ipcRenderer.invoke('chat:open', args),
   sendChat: (args) => ipcRenderer.invoke('chat:send', args),

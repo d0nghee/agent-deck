@@ -1575,6 +1575,31 @@ body.pane-dragging * {
   max-width: 150px;
 }
 
+.pane-fast {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+
+.pane-fast:hover {
+  background: var(--panel-2);
+  opacity: 0.8;
+}
+
+.pane-fast.on {
+  opacity: 1;
+  filter: none;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
 .pane-mode option {
   background: var(--panel-2);
   color: var(--text);

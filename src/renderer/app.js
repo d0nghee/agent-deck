@@ -22,6 +22,7 @@ const state = {
   pendingResume: new Map(), // 새로 만든 칸이 처음 실행될 때 이어 열 대화 ID
   historyKinds: [], // [{ id, label }] 대화 기록을 읽을 수 있는 CLI 종류
   modelCatalog: {}, // CLI 종류별 모델 목록 { claude: [{ id, label }], ... }
+  tuningCatalog: {}, // CLI 종류별 추론 노력 단계 { claude: { efforts, byModel }, ... }
   modeCatalog: {}, // CLI 종류별 모드 목록 { claude: { modes: [{ id, label }], fallback }, ... }
   history: null, // 모든 폴더의 예전 대화 [{ kind, id, title, cwd, updatedAt }]. 아직 못 읽었으면 null
   expanded: new Set(), // 대화 목록을 모두 펼친 에이전트
@@ -400,6 +401,11 @@ function createPane(paneId) {
   modeSelect.setAttribute('aria-label', '모드');
   const modelSelect = el('select', 'pane-mode pane-model hidden');
   modelSelect.setAttribute('aria-label', '모델');
+  const effortSelect = el('select', 'pane-mode pane-effort hidden');
+  effortSelect.setAttribute('aria-label', '추론 노력');
+  effortSelect.title = '추론 노력';
+  const fastToggle = el('button', 'pane-fast hidden', '⚡');
+  fastToggle.type = 'button';
   const status = el('span', 'pane-state', '');
   const usageChip = el('button', 'pane-usage hidden');
   usageChip.setAttribute('aria-label', '사용량');
@@ -429,7 +435,7 @@ function createPane(paneId) {
   const bar = el('div', 'pane-bar');
   const tools = el('div', 'pane-tools');
   const meta = el('div', 'pane-meta');
-  meta.append(folder, modelSelect, modeSelect);
+  meta.append(folder, modelSelect, effortSelect, fastToggle, modeSelect);
   const actions = el('div', 'pane-actions');
   tools.append(status, usageChip, actions);
   bar.append(meta, tools);
@@ -449,6 +455,8 @@ function createPane(paneId) {
     folder,
     modeSelect,
     modelSelect,
+    effortSelect,
+    fastToggle,
     viewToggle,
     subButton,
     subStrip,
@@ -612,6 +620,11 @@ function createPane(paneId) {
   });
   modeSelect.addEventListener('change', () => changeMode(pane, modeSelect.value));
   modelSelect.addEventListener('change', () => changeModel(pane, modelSelect.value));
+  effortSelect.addEventListener('change', () => changeTuning(pane, { effort: effortSelect.value }));
+  fastToggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    changeTuning(pane, { fast: !fastToggle.classList.contains('on') });
+  });
 
   handoff.addEventListener('click', () => {
     const selected = isChat ? pane.chat.selectionText().trim() : pane.term.getSelection().trim();
@@ -1015,6 +1028,67 @@ function loadModelCatalog() {
       }
     })
     .catch(() => {});
+  deck
+    .tuningCatalog()
+    .then((catalog) => {
+      state.tuningCatalog = catalog || {};
+      for (const pane of state.panes.values()) {
+        const entry = entryOf(pane.id);
+        if (entry) renderTuning(pane, agentOf(entry.agentId), entry);
+      }
+    })
+    .catch(() => {});
+}
+
+// 칸 머리글의 추론 노력 선택과 고속 모드 단추. 채팅 칸의 Claude·Codex에만 보인다.
+const EFFORT_LABELS = { low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라', persistent: '지속' };
+
+function renderTuning(pane, agent, entry) {
+  const family = modelFamily(agent);
+  const info = pane.chat ? state.tuningCatalog[family] : null;
+  pane.effortSelect.classList.toggle('hidden', !info);
+  pane.fastToggle.classList.toggle('hidden', !info);
+  if (!info) return;
+  const levels = (entry.model && info.byModel && info.byModel[entry.model]) || info.efforts || [];
+  const list = ['', ...levels];
+  if (entry.effort && !list.includes(entry.effort)) list.push(entry.effort);
+  const wanted = list.join('|');
+  if (pane.effortSelect.dataset.levels !== wanted) {
+    pane.effortSelect.replaceChildren(
+      ...list.map((id) => {
+        const option = el('option', '', id ? EFFORT_LABELS[id] || id : '기본 노력');
+        option.value = id;
+        return option;
+      }),
+    );
+    pane.effortSelect.dataset.levels = wanted;
+  }
+  pane.effortSelect.value = entry.effort || '';
+  pane.fastToggle.classList.toggle('on', Boolean(entry.fast));
+  pane.fastToggle.title = entry.fast ? '고속 모드 켜짐 (사용량이 더 듭니다)' : '고속 모드 꺼짐';
+  pane.fastToggle.setAttribute('aria-label', '고속 모드');
+  pane.fastToggle.setAttribute('aria-pressed', entry.fast ? 'true' : 'false');
+}
+
+// 추론 노력이나 고속 모드를 바꾼다. 다음 메시지부터 적용된다.
+async function changeTuning(pane, change) {
+  const before = entryOf(pane.id);
+  if (!before) return;
+  const previous = { effort: before.effort || '', fast: Boolean(before.fast) };
+  try {
+    state.config = await deck.setPaneTuning({ paneId: pane.id, ...change });
+  } catch (error) {
+    toast(errorText(error));
+  }
+  const entry = entryOf(pane.id);
+  if (!entry) return;
+  renderTuning(pane, agentOf(entry.agentId), entry);
+  if (!pane.chat) return;
+  if ((entry.effort || '') !== previous.effort) noteSelection(pane, pane.effortSelect, '추론 노력');
+  if (Boolean(entry.fast) !== previous.fast) {
+    const time = new Date().toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+    pane.chat.note(`고속 모드: ${entry.fast ? '켬' : '끔'} · ${time}`);
+  }
 }
 
 function modelFamily(agent) {
@@ -1062,6 +1136,7 @@ async function changeModel(pane, model) {
   if (!entry) return;
   const agent = agentOf(entry.agentId);
   renderModelSelect(pane, agent, entry);
+  renderTuning(pane, agent, entry); // 모델마다 고를 수 있는 노력 단계가 다르다
   if (pane.chat && entry.model !== previous) noteSelection(pane, pane.modelSelect, '모델');
   if (pane.chat || entry.model === previous) return;
   if (!deck.confirm(`"${paneLabel(pane.id)}" 칸의 CLI를 다시 시작해 모델을 적용할까요?`)) return;
@@ -1073,6 +1148,7 @@ async function changeModel(pane, model) {
 // 칸 머리글의 모드 선택: 그 에이전트의 CLI가 가진 모드만 보여 주고, 모드가 없는 CLI면 숨긴다.
 function renderModeSelect(pane, agent, entry) {
   renderModelSelect(pane, agent, entry);
+  renderTuning(pane, agent, entry);
   const family = state.modeCatalog[modeFamily(agent)];
   pane.modeSelect.classList.toggle('hidden', !family);
   if (!family) return;

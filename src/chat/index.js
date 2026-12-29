@@ -20,6 +20,7 @@ const { createClaudeChat } = require('./claude');
 const { createCodexChat } = require('./codex');
 const { createAgyChat } = require('./agy');
 const modes = require('../modes');
+const tuning = require('../tuning');
 const models = require('../models');
 const accounts = require('../accounts');
 
@@ -143,11 +144,11 @@ function createChatManager({ emit, shell, tempDir, nodePath }) {
         pipePath,
         tempDir,
         nodePath,
-        getModeArgs: () => [...modes.launchArgs(agent.command, pane.mode), ...models.launchArgs(agent, pane.model)],
+        getModeArgs: () => [...modes.launchArgs(agent.command, pane.mode), ...models.launchArgs(agent, pane.model), ...tuning.launchArgs(agent, pane, tempDir)],
       });
     } else if (kind === 'codex') {
       // Codex 채팅은 허용 범위를 -c sandbox_mode로 넘긴다. 명령이 codex가 아니어도 그 목록에서 고른다.
-      chat = createCodexChat({ ...common, pipePath, nodePath, getMode: () => modes.normalize('codex', pane.mode), getModelArgs: () => models.launchArgs(agent, pane.model), tempDir, paneId: pane.id });
+      chat = createCodexChat({ ...common, pipePath, nodePath, getMode: () => modes.normalize('codex', pane.mode), getModelArgs: () => [...models.launchArgs(agent, pane.model), ...tuning.launchArgs(agent, pane, tempDir)], tempDir, paneId: pane.id });
     } else if (kind === 'agy') {
       chat = createAgyChat({
         ...common,
