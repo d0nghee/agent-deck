@@ -221,6 +221,94 @@ function setup({ modes = {}, answers = [], cwd = os.tmpdir(), probe = null } = {
   assert.ok(t.cards('A').includes('out:cancelled:'));
 }
 
+// 8-1) 칸에서 멈춘 작업: 사용자가 그 칸에서 대화를 이어 가면 다시 살아나, 그 답이 요청한 쪽으로 돌아간다.
+{
+  const t = setup();
+  t.user('A', 'x');
+  await t.tool('A', 'send_task', { target: 'B', instruction: 'a' });
+  t.answer('A', 'ok');
+  t.answer('B', '', '중단했습니다.');
+  await tick();
+  assert.equal(t.last('A').status, 'cancelled');
+  const before = t.sent.length;
+  t.user('B', '모델을 바꿨어. 계속해');
+  await tick();
+  assert.equal(t.last('A').status, 'running', '요청한 칸의 카드도 다시 작업 중이 된다');
+  assert.equal(t.sent.at(-1).paneId, 'B');
+  t.answer('B', '판정: 통과\n이어서 끝냄');
+  await tick();
+  const back = t.sent.at(-1);
+  assert.equal(back.paneId, 'A', '이어 간 턴의 답이 요청한 쪽으로 간다');
+  assert.match(back.text, /작업 결과 #1 .*판정: 통과/);
+  assert.ok(back.text.includes('이어서 끝냄'));
+  assert.equal(t.sent.length, before + 2);
+  // 한 번 돌려보낸 뒤의 대화는 더 보내지 않는다
+  t.answer('A', '받음');
+  t.user('B', '고마워');
+  t.answer('B', '네');
+  await tick();
+  assert.equal(t.sent.filter((m) => m.paneId === 'A' && m.text.includes('작업 결과')).length, 1);
+
+  // 이어 가다 또 멈추면 다시 기다린다
+  const again = setup();
+  again.user('A', 'x');
+  await again.tool('A', 'send_task', { target: 'B', instruction: 'a' });
+  again.answer('A', 'ok');
+  again.answer('B', '', '중단했습니다.');
+  again.user('B', '계속');
+  again.answer('B', '', '중단했습니다.');
+  await tick();
+  assert.equal(again.last('A').status, 'cancelled');
+  again.user('B', '진짜 계속');
+  again.answer('B', '판정: 실패\n문제 있음');
+  await tick();
+  assert.match(again.sent.at(-1).text, /작업 결과 #1 .*판정: 실패/);
+
+  // 카드의 중단으로 끝낸 작업은 다시 살리지 않는다
+  const final = setup();
+  final.user('A', 'x');
+  await final.tool('A', 'send_task', { target: 'B', instruction: 'a' });
+  final.answer('A', 'ok');
+  final.collab.cancel('');
+  final.answer('B', '', '중단했습니다.');
+  final.user('B', '다른 질문');
+  final.answer('B', '답');
+  await tick();
+  assert.equal(final.last('A').status, 'cancelled');
+  assert.ok(!final.sent.some((m) => m.paneId === 'A' && m.text.includes('작업 결과')));
+
+  // 그 칸이 다른 대화로 바뀌었으면 살리지 않는다
+  const moved = setup();
+  moved.user('A', 'x');
+  await moved.tool('A', 'send_task', { target: 'B', instruction: 'a' });
+  moved.answer('A', 'ok');
+  moved.answer('B', '', '중단했습니다.');
+  moved.config.panes.find((pane) => pane.id === 'B').conversationId = 'conv-other';
+  moved.user('B', '새 대화');
+  moved.answer('B', '답');
+  await tick();
+  assert.ok(!moved.sent.some((m) => m.paneId === 'A' && m.text.includes('작업 결과')));
+}
+
+// 8-2) 새 칸에 다시 맡기면 전에 연 칸의 대화를 이어 쓴다. 그 칸이 바쁘거나 닫혔으면 새로 연다.
+{
+  const t = setup({ modes: { A: 'auto' } });
+  t.user('A', 'x');
+  await t.tool('A', 'send_task', { target: 'B', instruction: '1차', where: 'new' });
+  t.answer('A', 'ok');
+  t.answer('R1', '판정: 실패\n고칠 것');
+  await tick();
+  assert.ok(t.sent.at(-1).text.includes('send_task(target="R1", where="current")'), '결과에 같은 대화로 이어 맡기는 방법을 적는다');
+  await t.tool('A', 'send_task', { target: 'B', instruction: '2차', where: 'new' });
+  assert.equal(t.config.panes.filter((pane) => pane.id.startsWith('R')).length, 1, '칸을 또 열지 않는다');
+  assert.ok(t.sent.at(-1).paneId === 'R1' && t.sent.at(-1).text.includes('2차'));
+  assert.ok(t.asked.at(-1).input.to.includes('전에 연 칸'));
+  // 그 칸이 아직 일하는 중이면 새 칸
+  t.answer('A', 'ok');
+  await t.tool('A', 'send_task', { target: 'B', instruction: '3차', where: 'new' });
+  assert.equal(t.config.panes.filter((pane) => pane.id.startsWith('R')).length, 2, '바쁘면 새로 연다');
+}
+
 // 9) 요청한 칸이 다른 대화로 바뀌었으면 결과를 넣지 않는다.
 {
   const t = setup();

@@ -86,7 +86,7 @@ const COLLAB_TOOLS = [
         where: {
           type: 'string',
           enum: ['current', 'new'],
-          description: "'current' (default) continues in the target pane's conversation: use it for follow-ups of the same task. 'new' opens a fresh pane of that agent in your folder: use it for an independent review or when the target is busy with unrelated work.",
+          description: "'current' (default) continues in the target pane's conversation: use it for follow-ups of the same task. 'new' opens a fresh pane of that agent in your folder: use it for an independent review or when the target is busy with unrelated work. If you already opened a pane this way and it is idle, Agent Deck continues in that pane instead of opening another.",
         },
       },
       required: ['target', 'instruction'],
