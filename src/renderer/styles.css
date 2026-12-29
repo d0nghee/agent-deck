@@ -3528,6 +3528,17 @@ body {
   font-weight: 600;
 }
 
+.pane-tab-arrow {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  margin-right: -2px;
+}
+
+.pane.focused .pane-tab.active .pane-tab-arrow {
+  color: inherit;
+}
+
 .pane-tab-dot {
   flex: none;
   width: 7px;

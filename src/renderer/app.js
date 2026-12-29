@@ -458,6 +458,8 @@ function createPane(paneId) {
     viewToggle,
     subButton,
     subStrip,
+    subTabs: [], // 탭으로 열어 둔 하위 에이전트 { key, sub, view }
+    activeSub: null, // 지금 보이는 하위 에이전트 탭(없으면 원래 대화)
     subs: [], // 이 대화가 띄운 하위 에이전트
     usageChip,
     status,
@@ -831,7 +833,8 @@ function renderTabs(section) {
   for (const entry of section.members) {
     const agent = agentOf(entry.agentId);
     const member = state.panes.get(entry.id);
-    const tab = el('button', `pane-tab ${entry.id === section.active.id ? 'active' : ''}`);
+    const subShown = member && member.activeSub;
+    const tab = el('button', `pane-tab ${entry.id === section.active.id && !subShown ? 'active' : ''}`);
     tab.type = 'button';
     const dot = el('span', `pane-tab-dot ${member && member.busy ? 'busy' : member && member.attention ? 'attention' : ''}`);
     dot.style.background = agent.color;
@@ -846,8 +849,31 @@ function renderTabs(section) {
       applyConfig(await deck.removePane(entry.id));
     });
     tab.append(dot, label, shut);
-    tab.addEventListener('click', () => setFocus(entry.id));
+    tab.addEventListener('click', () => {
+      if (member && member.activeSub) showSubTab(member, null);
+      setFocus(entry.id);
+    });
     pane.tabStrip.append(tab);
+    // 이 대화에서 열어 둔 하위 에이전트 탭
+    for (const sub of member ? member.subTabs : []) {
+      const on = entry.id === section.active.id && member.activeSub === sub.key;
+      const subTab = el('button', `pane-tab pane-tab-sub ${on ? 'active' : ''}`);
+      subTab.type = 'button';
+      const subDot = el('span', `pane-tab-dot ${sub.sub.finished ? '' : 'busy'}`);
+      subDot.style.background = agent.color;
+      subTab.title = [`하위 에이전트 · ${sub.sub.title}`, sub.sub.type, sub.sub.finished ? '끝남' : '진행 중'].filter(Boolean).join('\n');
+      const subShut = el('span', 'pane-tab-close', '×');
+      subShut.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeSubTab(member, sub.key);
+      });
+      subTab.append(el('span', 'pane-tab-arrow', '↳'), subDot, el('span', 'pane-tab-label', sub.sub.title), subShut);
+      subTab.addEventListener('click', () => {
+        setFocus(entry.id);
+        showSubTab(member, sub.key);
+      });
+      pane.tabStrip.append(subTab);
+    }
   }
   const add = el('button', 'pane-tab-add', '+');
   add.type = 'button';
@@ -1314,6 +1340,7 @@ async function startPane(pane, options = {}) {
   try {
     if (pane.chat) {
       pane.suggestion = '';
+      closeSubTabs(pane); // 다른 대화로 바뀌면 그 대화의 하위 에이전트 탭은 닫는다
       pane.chat.load(
         await deck.openChat({ paneId: pane.id, resumeId: resumeId || null, resumeLatest: continueLatest }),
         Boolean(resumeId || continueLatest),
@@ -1664,10 +1691,101 @@ async function showSubagent(agent, conversationId, sub) {
   $('#sub-modal').classList.remove('hidden');
 }
 
+// 칸에서 고른 하위 에이전트는 그 칸의 섹션에 탭으로 연다. 진행 중이면 내용이 계속 갱신된다.
 function openSubagent(pane, sub) {
   const entry = entryOf(pane.id);
-  if (entry) showSubagent(agentOf(entry.agentId), entry.conversationId, sub);
+  if (!entry) return;
+  if (pane.chat) openSubTab(pane, sub);
+  else showSubagent(agentOf(entry.agentId), entry.conversationId, sub);
 }
+
+// ---------- 하위 에이전트 탭 ----------
+// 읽기 전용 탭이다. 설정에 남지 않고, 그 칸의 대화가 바뀌거나 앱을 다시 켜면 사라진다.
+const subKey = (sub) => (sub.external ? `x:${sub.external.kind}:${sub.external.id}` : `s:${sub.ref}`);
+
+function openSubTab(pane, sub) {
+  const entry = entryOf(pane.id);
+  const agent = agentOf(entry.agentId);
+  const key = subKey(sub);
+  let tab = pane.subTabs.find((found) => found.key === key);
+  if (!tab) {
+    const view = createChatView({ onPermission: () => {}, onInterrupt: () => {} });
+    const external = sub.external ? state.config.agents.find((a) => a.history === sub.external.kind) : null;
+    view.setAgent(external ? external.name : sub.type || agent.name, external ? external.color : agent.color);
+    view.root.classList.add('hidden');
+    pane.root.append(view.root);
+    tab = { key, sub, view, kind: agent.history, conversationId: entry.conversationId, stamp: '', loading: false, done: false };
+    pane.subTabs.push(tab);
+  }
+  setFocus(pane.id);
+  showSubTab(pane, key);
+}
+
+// key가 없으면 원래 대화를 보인다.
+function showSubTab(pane, key) {
+  const tab = key ? pane.subTabs.find((found) => found.key === key) : null;
+  const next = tab ? tab.key : null;
+  if (next && !pane.activeSub) pane.subRestore = pane.chat.keepScroll();
+  pane.activeSub = next;
+  pane.chat.root.classList.toggle('hidden', Boolean(next));
+  for (const other of pane.subTabs) other.view.root.classList.toggle('hidden', other.key !== next);
+  if (!next && pane.subRestore) {
+    pane.subRestore();
+    pane.subRestore = null;
+  }
+  if (tab) pollSubTab(pane, tab);
+  refreshTabs();
+}
+
+function closeSubTab(pane, key) {
+  const index = pane.subTabs.findIndex((found) => found.key === key);
+  if (index < 0) return;
+  const [tab] = pane.subTabs.splice(index, 1);
+  tab.view.root.remove();
+  if (pane.activeSub === key) showSubTab(pane, null);
+  else refreshTabs();
+}
+
+function closeSubTabs(pane) {
+  for (const tab of [...pane.subTabs]) closeSubTab(pane, tab.key);
+}
+
+// 기록을 다시 읽어, 달라졌으면 화면을 새로 그린다. 위로 올려 읽던 중이면 그 자리를 지킨다.
+async function pollSubTab(pane, tab) {
+  if (tab.loading) return;
+  tab.loading = true;
+  try {
+    const items = tab.sub.external
+      ? await deck.transcript(tab.sub.external)
+      : await deck.subTranscript({ kind: tab.kind, id: tab.conversationId, ref: tab.sub.ref });
+    const list = Array.isArray(items) ? items : (items && items.items) || [];
+    const stamp = `${list.length}:${JSON.stringify(list[list.length - 1] || '').length}`;
+    if (stamp !== tab.stamp && pane.subTabs.includes(tab)) {
+      const restore = tab.stamp ? tab.view.keepScroll() : null;
+      tab.view.load(items);
+      if (restore) restore();
+      tab.stamp = stamp;
+    }
+    // 끝난 하위 에이전트는 마지막으로 한 번 더 읽은 뒤 그만 읽는다.
+    const now = pane.subs.find((sub) => subKey(sub) === tab.key);
+    if (now) tab.sub = now;
+    if (tab.finishedSeen) tab.done = true;
+    tab.finishedSeen = Boolean(now && now.finished);
+  } catch {
+    // 다음 주기에 다시 읽는다
+  } finally {
+    tab.loading = false;
+  }
+}
+
+setInterval(() => {
+  for (const pane of state.panes.values()) {
+    if (!pane.activeSub || !pane.root.isConnected) continue;
+    const tab = pane.subTabs.find((found) => found.key === pane.activeSub);
+    if (!tab || tab.done) continue;
+    refreshSubs(pane).then(() => pollSubTab(pane, tab));
+  }
+}, 2000);
 
 // 다른 CLI에게 시킨 실행(부모 대화의 임시 폴더에서 돌린 것)을 하위 에이전트 항목 모양으로 바꾼다.
 function externalSub(item) {
