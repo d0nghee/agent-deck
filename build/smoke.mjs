@@ -114,9 +114,26 @@ const CHECK = `(async () => {
   return out;
 })()`;
 
+// 앱이 뜨는 도중 화면이 한 번 다시 만들어지면 실행 중이던 확인이 끊긴다("Execution context was destroyed").
+// 화면이 자리 잡은 뒤 다시 붙어 처음부터 확인한다.
+async function check() {
+  let last;
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    try {
+      const page = await connect(await pageSocket());
+      return await page.evaluate(CHECK);
+    } catch (error) {
+      last = error;
+      if (exited || !/context was destroyed|Cannot find context|화면 연결 오류|Target closed/i.test(error.message)) throw error;
+      console.log(`화면이 다시 만들어져 다시 확인합니다 (${attempt}번째): ${error.message.slice(0, 120)}`);
+      await wait(2000);
+    }
+  }
+  throw last;
+}
+
 try {
-  const page = await connect(await pageSocket());
-  const out = await page.evaluate(CHECK);
+  const out = await check();
   console.log(JSON.stringify(out, null, 1));
   const ok = out.groups > 0 && out.paneAdded && out.shellRan;
   finish(ok ? 0 : 1, ok ? 'SMOKE OK' : 'SMOKE FAILED');

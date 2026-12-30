@@ -219,8 +219,19 @@ function createCheckpoints({ dir, gitBin = 'git', snapshotTimeout = 20000, now =
   const clip = (value, size) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, size);
 
   // 턴이 시작되기 전에 부른다. 돌려준 id를 턴이 끝났을 때 end에 넘긴다. 찍지 못했으면 null.
+  // 자리를 찾는 중인 begin. 그 사이 들어온 되돌리기 요청은 이것이 끝난 뒤에 진행 중인지 판단한다.
+  const arriving = new Set();
+  const settled = () => Promise.allSettled([...arriving]);
+
   async function begin(cwd, meta = {}) {
-    const place = await locate(cwd);
+    const locating = locate(cwd);
+    arriving.add(locating);
+    let place;
+    try {
+      place = await locating;
+    } finally {
+      arriving.delete(locating);
+    }
     if (!place) return null;
     const id = newId();
     // 줄을 서기 전에 올려 둔다: 이 턴이 기다리는 동안 들어온 되돌리기 요청도 거절돼야 한다.
@@ -331,6 +342,7 @@ function createCheckpoints({ dir, gitBin = 'git', snapshotTimeout = 20000, now =
   async function preview(cwd, id) {
     const found = await find(cwd, id);
     if (!found) return { error: '되돌리기 지점을 찾지 못했습니다.' };
+    await settled();
     if (busyIn(found.place)) return { error: '응답이 진행 중입니다.' };
     return queued(found.place.root, async () => {
       const current = await snapshot(found.place);
@@ -344,6 +356,7 @@ function createCheckpoints({ dir, gitBin = 'git', snapshotTimeout = 20000, now =
     const found = await find(cwd, id);
     if (!found) return { error: '되돌리기 지점을 찾지 못했습니다.' };
     const { place, entry } = found;
+    await settled();
     if (busyIn(place)) return { error: '응답이 진행 중입니다.' };
     return queued(place.root, async () => {
       if (busyIn(place)) return { error: '응답이 진행 중입니다.' };
