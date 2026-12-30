@@ -46,9 +46,13 @@ fail() {
   exit 1
 }
 # 앱이 끝나기를 기다린다(최대 20초). 그래도 남아 있으면 끝낸다.
-i=0
-while kill -0 "$PID" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
-if kill -0 "$PID" 2>/dev/null; then kill "$PID" 2>/dev/null; sleep 2; fi
+# 번호가 1 이하면 건너뛴다: 0이나 음수는 kill에서 프로세스 묶음 전체를 뜻한다.
+case "$PID" in ''|*[!0-9]*) PID=0 ;; esac
+if [ "$PID" -gt 1 ]; then
+  i=0
+  while kill -0 "$PID" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
+  if kill -0 "$PID" 2>/dev/null; then kill "$PID" 2>/dev/null; sleep 2; fi
+fi
 mkdir -p "$MNT" || fail "mkdir"
 hdiutil attach "$DMG" -nobrowse -readonly -noautoopen -mountpoint "$MNT" -quiet || fail "attach"
 SRC=""
@@ -81,7 +85,8 @@ function prepare({ dmg, app, pid, work, id, version }) {
   fs.mkdirSync(work, { recursive: true });
   const script = path.join(work, 'install.sh');
   fs.writeFileSync(script, SCRIPT, { mode: 0o700 });
-  return { script, args: [script, dmg, app, String(Number(pid) || 0), work, String(id), String(version)] };
+  const appPid = Number.isInteger(pid) && pid > 1 ? pid : 0; // 0이면 스크립트가 기다리지 않는다
+  return { script, args: [script, dmg, app, String(appPid), work, String(id), String(version)] };
 }
 
 // 앱이 끝난 뒤에도 이어지도록 따로 띄운다.

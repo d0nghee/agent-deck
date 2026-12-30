@@ -2,7 +2,7 @@
 //   node build/mac-update-test.mjs
 // 임시 폴더에 "예전 앱"을 놓고 설치 스크립트를 돌려, 새 앱으로 바뀌는지와 실패했을 때 예전 앱이 남는지를 본다.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,6 +60,14 @@ try {
   assert.deepEqual(fs.readdirSync(ok.dir).sort(), ['Agent Deck.app', 'work'], '임시 묶음이 남지 않는다');
   assert.ok(!fs.existsSync(path.join(ok.work, 'mnt', 'Agent Deck.app')), '디스크 이미지를 떼어 낸다');
   execFileSync('codesign', ['--verify', '--deep', ok.app]); // 복사한 뒤에도 서명(임시 서명)이 깨지지 않는다
+
+  // 1-1) 앱이 아직 떠 있으면 끝나기를 기다렸다가 바꾼다
+  const running = spawn('/bin/sleep', ['3']);
+  const started = Date.now();
+  const waited = run('waited', { pid: running.pid });
+  assert.equal(waited.status, 0, waited.log);
+  assert.ok(Date.now() - started >= 2500, '앱이 끝날 때까지 기다린다');
+  assert.ok(!fs.existsSync(path.join(waited.app, 'Contents', 'OLD_MARK')));
 
   // 2) 디스크 이미지가 아니면 예전 앱이 그대로 남는다
   const bogus = path.join(temp, 'bogus.dmg');

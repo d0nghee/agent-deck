@@ -64,7 +64,10 @@ try {
   const good = { dmg: path.resolve(dir, 'a.dmg'), app: path.resolve(dir, 'X.app'), pid: 1, work: path.join(dir, 'work'), id: 'local.agent-deck', version: '1.2.3' };
   const made = macUpdate.prepare(good);
   assert.ok(fs.readFileSync(made.script, 'utf8').startsWith('#!/bin/sh'));
-  assert.deepEqual(made.args.slice(1), [good.dmg, good.app, '1', good.work, 'local.agent-deck', '1.2.3']);
+  assert.deepEqual(made.args.slice(1), [good.dmg, good.app, '0', good.work, 'local.agent-deck', '1.2.3']);
+  assert.equal(macUpdate.prepare({ ...good, pid: 4321 }).args[3], '4321');
+  for (const pid of [0, -1, 1, 1.5, '12', undefined]) assert.equal(macUpdate.prepare({ ...good, pid }).args[3], '0', '잘못된 번호는 0으로');
+  assert.match(macUpdate.SCRIPT, /\[ "\$PID" -gt 1 \]/);
   assert.throws(() => macUpdate.prepare({ ...good, app: 'relative.app' }));
   assert.throws(() => macUpdate.prepare({ ...good, version: '1.2.3; rm -rf /' }));
   assert.throws(() => macUpdate.prepare({ ...good, id: 'bad id' }));
