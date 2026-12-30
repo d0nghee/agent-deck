@@ -37,7 +37,8 @@ macOS용 앱(`.dmg`)은 Windows에서 만들 수 없어서 GitHub Actions의 mac
 
 - 앱은 Apple 개발자 인증서로 서명되지 않았습니다. 처음 열 때 macOS가 막으면 `시스템 설정 → 개인정보 보호 및 보안`에서 `그래도 열기`를 누르거나, 터미널에서 `xattr -dr com.apple.quarantine "/Applications/Agent Deck.app"`을 실행합니다.
 - CLI는 로그인 셸(zsh 등)을 거쳐 실행하므로 `~/.zshrc`가 잡아 주는 PATH(nvm, Homebrew 등)를 그대로 씁니다.
-- 단축키는 `Ctrl` 대신 `Cmd`도 받습니다. 앱 안에서 업데이트하기는 Windows 전용이고, macOS에서는 릴리스 페이지를 엽니다.
+- 단축키는 `Ctrl` 대신 `Cmd`도 받습니다. 앱 안에서 업데이트하면 `.dmg`를 내려받아 지금 앱을 새 버전으로 바꾸고 다시 시작합니다(0.6.6부터). `.dmg` 안에서 바로 실행했거나 앱이 쓸 수 없는 자리에 있으면 릴리스 페이지를 엽니다.
+- `node build/mac-update-test.mjs`는 만들어진 `.dmg`로 앱을 실제로 바꿔 끼워 봅니다(macOS 전용, CI에서 사용).
 - `node build/smoke.mjs`는 앱을 새 설정으로 띄워 화면과 셸 칸이 동작하는지 확인합니다(Windows·macOS 공통, CI에서 사용).
 
 ## 기능

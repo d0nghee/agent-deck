@@ -31,12 +31,19 @@ function isNewer(latest, current) {
   return false;
 }
 
-// { ok, current, latest, newer, url } — url은 설치 파일(없으면 릴리스 페이지).
+// 릴리스에 올라가는 설치 파일 이름. 자동 설치를 하지 않는 운영체제면 빈 문자열.
+function installerName(version, platform = process.platform, arch = process.arch) {
+  if (platform === 'win32') return `AgentDeck-Setup-${version}.exe`;
+  if (platform === 'darwin') return `AgentDeck-${version}-mac-${arch === 'arm64' ? 'arm64' : 'x64'}.dmg`;
+  return '';
+}
+
+// { ok, current, latest, newer, url, page } — url은 설치 파일(없으면 릴리스 페이지), page는 릴리스 페이지.
 // GitHub API는 로그인 없이 쓰면 시간당 횟수 제한에 자주 걸리므로 쓰지 않는다.
 // 대신 '최신 릴리스' 주소가 그 릴리스의 태그 주소로 넘겨 주는 것(302)을 읽어 버전을 안다.
 async function check(current, fetchImpl = fetch) {
   const repo = feedRepo();
-  const result = { ok: false, current, latest: '', newer: false, url: '' };
+  const result = { ok: false, current, latest: '', newer: false, url: '', page: '' };
   const base = `https://github.com/${repo}/releases`;
   const options = { redirect: 'manual', headers: { 'User-Agent': 'agent-deck' } };
   try {
@@ -49,9 +56,10 @@ async function check(current, fetchImpl = fetch) {
     const latest = tag.replace(/^v/, '');
     const newer = isNewer(latest, current);
     let url = location;
-    if (newer && process.platform === 'win32') {
+    const name = installerName(latest);
+    if (newer && name) {
       // 설치 파일 이름은 정해져 있다. 그 파일이 실제로 올라가 있으면 바로 받는 주소를 쓴다.
-      const installer = `${base}/download/${tag}/AgentDeck-Setup-${latest}.exe`;
+      const installer = `${base}/download/${tag}/${name}`;
       try {
         const probe = await fetchImpl(installer, { ...options, method: 'HEAD', signal: AbortSignal.timeout(10000) });
         if (probe.status === 302 || probe.status === 200) url = installer;
@@ -59,16 +67,39 @@ async function check(current, fetchImpl = fetch) {
         // 확인하지 못하면 릴리스 페이지를 연다
       }
     }
-    return { ok: true, current, latest, newer, url };
+    return { ok: true, current, latest, newer, url, page: location };
   } catch {
     return result; // 네트워크가 없거나 막혀 있어도 앱 사용에는 지장이 없다
   }
 }
 
 // 이 저장소의 릴리스에 올라간 설치 파일 주소인지
-function isInstallerUrl(url) {
-  if (process.platform !== 'win32') return false; // 다른 운영체제에서는 릴리스 페이지를 열어 직접 받는다
-  return String(url || '').startsWith(`https://github.com/${feedRepo()}/releases/download/`) && /\.exe$/i.test(url);
+function isInstallerUrl(url, platform = process.platform) {
+  const extension = platform === 'win32' ? /\.exe$/i : platform === 'darwin' ? /\.dmg$/i : null;
+  if (!extension) return false; // 그 밖의 운영체제에서는 릴리스 페이지를 열어 직접 받는다
+  return String(url || '').startsWith(`https://github.com/${feedRepo()}/releases/download/`) && extension.test(url);
+}
+
+// 다 받은 파일이 설치 파일 모양인지: Windows 실행 파일은 'MZ'로 시작하고, macOS 디스크 이미지는 끝 512바이트가 'koly'로 시작한다.
+function looksLikeInstaller(file, platform = process.platform) {
+  try {
+    const size = fs.statSync(file).size;
+    if (size < 1024 * 1024) return false;
+    const fd = fs.openSync(file, 'r');
+    try {
+      const mark = Buffer.alloc(4);
+      if (platform === 'darwin') {
+        fs.readSync(fd, mark, 0, 4, size - 512);
+        return mark.toString('latin1') === 'koly';
+      }
+      fs.readSync(fd, mark, 0, 2, 0);
+      return mark.subarray(0, 2).toString('latin1') === 'MZ';
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
 }
 
 // 설치 파일을 dest에 내려받는다. 다 받은 뒤에야 dest 이름이 되고, 크기와 실행 파일 형식이 맞지 않으면 버린다.
@@ -81,12 +112,10 @@ async function download(url, dest, onProgress = () => {}, fetchImpl = fetch) {
   const part = `${dest}.part`;
   const file = fs.createWriteStream(part);
   let received = 0;
-  let head = null;
   let shown = -1;
   try {
     for await (const chunk of response.body) {
       const bytes = Buffer.from(chunk);
-      if (!head) head = bytes.subarray(0, 2);
       received += bytes.length;
       if (!file.write(bytes)) await new Promise((resolve) => file.once('drain', resolve));
       const percent = total ? Math.floor((received / total) * 100) : 0;
@@ -102,7 +131,7 @@ async function download(url, dest, onProgress = () => {}, fetchImpl = fetch) {
       file.end();
     });
     const complete = received > 1024 * 1024 && (!total || received === total);
-    if (!complete || !head || head.toString('latin1') !== 'MZ') throw new Error('내려받은 파일이 올바르지 않습니다.');
+    if (!complete || !looksLikeInstaller(part)) throw new Error('내려받은 파일이 올바르지 않습니다.');
     fs.renameSync(part, dest);
     return dest;
   } catch (error) {
@@ -117,4 +146,4 @@ async function download(url, dest, onProgress = () => {}, fetchImpl = fetch) {
   }
 }
 
-module.exports = { check, download, isInstallerUrl, isNewer, parseVersion };
+module.exports = { check, download, installerName, isInstallerUrl, isNewer, looksLikeInstaller, parseVersion };

@@ -18,6 +18,7 @@ const models = require('./models');
 const tuning = require('./tuning');
 const fileLinks = require('./file-links');
 const appUpdate = require('./app-update');
+const macUpdate = require('./mac-update');
 const shells = require('./shell');
 const accounts = require('./accounts');
 const accountLogin = require('./account-login');
@@ -616,9 +617,13 @@ function registerIpc() {
   }));
   // 앱의 새 버전 확인. 받는 주소는 여기서 기억해 두고, 화면에는 버전만 알려 준다.
   let updateUrl = '';
+  let updatePage = '';
+  let updateVersion = '';
   ipcMain.handle('app:checkUpdate', async () => {
     const found = await appUpdate.check(app.getVersion());
     updateUrl = found.newer ? found.url : '';
+    updatePage = found.newer ? found.page || found.url : '';
+    updateVersion = found.newer ? found.latest : '';
     return { ok: found.ok, current: found.current, latest: found.latest, newer: found.newer };
   });
   // 새 버전을 설치한다: 설치 파일을 내려받아 화면 없이 실행하고 앱을 끝낸다. 설치가 끝나면 설치 파일이 새 버전을 다시 띄운다.
@@ -626,8 +631,11 @@ function registerIpc() {
   let updating = false;
   ipcMain.handle('app:installUpdate', async () => {
     if (!updateUrl) return { ok: false };
-    if (!app.isPackaged || !appUpdate.isInstallerUrl(updateUrl)) {
-      shell.openExternal(updateUrl);
+    // macOS: 지금 앱의 자리를 스스로 바꿀 수 있을 때만 자동으로 설치한다(.dmg 안에서 바로 실행했거나 쓸 수 없는 자리면 제외).
+    const macBundle = process.platform === 'darwin' ? macUpdate.bundlePath(process.execPath) : '';
+    const macApp = macUpdate.replaceable(macBundle) ? macBundle : '';
+    if (!app.isPackaged || !appUpdate.isInstallerUrl(updateUrl) || (process.platform === 'darwin' && !macApp)) {
+      shell.openExternal(updatePage || updateUrl);
       return { ok: true, opened: true };
     }
     if (updating) return { ok: true };
@@ -639,8 +647,13 @@ function registerIpc() {
       const installer = await appUpdate.download(updateUrl, path.join(folder, path.basename(new URL(updateUrl).pathname)), (percent) =>
         send('appUpdate:progress', percent),
       );
-      // /S: 화면 없이 설치, --force-run: 끝나면 앱을 다시 시작. 앱이 끝난 뒤에도 설치가 이어지도록 따로 띄운다.
-      spawn(installer, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+      if (process.platform === 'darwin') {
+        // 앱이 끝나면 .dmg 안의 새 앱으로 바꿔 끼우고 다시 띄운다. 실패하면 원래 앱이 다시 뜬다.
+        macUpdate.start({ dmg: installer, app: macApp, pid: process.pid, work: folder, id: 'local.agent-deck', version: updateVersion });
+      } else {
+        // /S: 화면 없이 설치, --force-run: 끝나면 앱을 다시 시작. 앱이 끝난 뒤에도 설치가 이어지도록 따로 띄운다.
+        spawn(installer, ['/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+      }
       setTimeout(() => quitApp(), 800);
       return { ok: true, installing: true };
     } catch (error) {
