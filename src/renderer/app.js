@@ -835,7 +835,7 @@ function renderTabs(section) {
     const agent = agentOf(entry.agentId);
     const member = state.panes.get(entry.id);
     const subShown = member && member.activeSub;
-    const tab = el('button', `pane-tab ${entry.id === section.active.id && !subShown ? 'active' : ''}`);
+    const tab = el('button', `pane-tab ${entry.id === section.active.id && !subShown ? 'active' : ''} ${member && member.busy ? 'working' : ''}`);
     tab.type = 'button';
     const dot = el('span', `pane-tab-dot ${member && member.busy ? 'busy' : member && member.attention ? 'attention' : ''}`);
     dot.style.background = agent.color;
@@ -2410,6 +2410,7 @@ function openComposerMenu(anchor) {
 function setPaneState(pane, patch) {
   Object.assign(pane, patch);
   pane.status.className = `pane-state ${pane.busy ? 'busy' : pane.attention ? 'attention' : ''}`;
+  pane.root.classList.toggle('busy', Boolean(pane.busy)); // 동작 중인 칸은 위쪽에 흐르는 줄이 보인다
   const waiting = pane.chat ? '확인 필요' : '출력 멈춤 · 확인 필요';
   const pendingResult = pane.waitingTasks && pane.waitingTasks.size > 0;
   const held = pane.heldTasks && pane.heldTasks.size > 0;

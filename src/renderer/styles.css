@@ -3956,3 +3956,54 @@ body {
 .turn-changes:hover {
   background: var(--panel-2);
 }
+
+/* ---------- 동작 중인 대화 ---------- */
+/* 칸 위쪽에 흐르는 줄, 탭에는 도는 고리. 포커스 테두리(강조색)와 겹치지 않게 경고색을 쓴다. */
+.pane.busy::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  right: 2px;
+  height: 2px;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--warn), transparent) 0 0 / 40% 100% no-repeat;
+  animation: pane-flow 1.6s linear infinite;
+}
+
+@keyframes pane-flow {
+  from {
+    background-position: -70% 0;
+  }
+  to {
+    background-position: 170% 0;
+  }
+}
+
+.pane-tab-dot.busy {
+  width: 11px;
+  height: 11px;
+  margin: 0 -2px;
+  -webkit-mask-image: conic-gradient(transparent 0 25%, #000 25% 100%), radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask-image: conic-gradient(transparent 0 25%, #000 25% 100%), radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  animation: chat-spin 0.9s linear infinite;
+}
+
+.pane-tab.working:not(.active) {
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane.busy::before {
+    animation: none;
+    background: var(--warn);
+    opacity: 0.6;
+  }
+
+  .pane-tab-dot.busy {
+    animation: none;
+  }
+}
