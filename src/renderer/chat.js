@@ -895,6 +895,7 @@ function createChatView(handlers) {
     if (event.name !== undefined) {
       const described = describeTool(event.name, event.input);
       tool.iconBox.replaceChildren(icon(described.icon));
+      tool.card.dataset.kind = described.icon; // 종류별 색을 고른다
       tool.title.textContent = described.title;
       tool.detail.textContent = described.detail;
       tool.detail.title = described.detail;
@@ -958,17 +959,29 @@ function createChatView(handlers) {
     const failed = cards.filter((card) => card.dataset.status === 'error').length;
     group.querySelector('.group-title').textContent = `작업 ${cards.length}개`;
     const detail = group.querySelector('.group-detail');
+    // 종류마다 그 종류의 색으로 적는다.
+    const kindSpan = (card, text) => {
+      const span = chatEl('span', 'group-kind', text);
+      span.dataset.kind = card.dataset.kind || 'tool';
+      return span;
+    };
+    detail.replaceChildren();
     if (running) {
-      detail.textContent = [running.querySelector('.tool-title').textContent, running.querySelector('.tool-detail').textContent]
-        .filter(Boolean)
-        .join('  ');
+      detail.append(kindSpan(running, running.querySelector('.tool-title').textContent));
+      const text = running.querySelector('.tool-detail').textContent;
+      if (text) detail.append(`  ${text}`);
     } else {
       const counts = new Map();
       for (const card of cards) {
         const title = card.querySelector('.tool-title').textContent;
-        counts.set(title, (counts.get(title) || 0) + 1);
+        const found = counts.get(title) || { card, count: 0 };
+        found.count += 1;
+        counts.set(title, found);
       }
-      detail.textContent = [...counts].map(([title, count]) => `${title} ${count}`).join(' · ');
+      [...counts].forEach(([title, found], index) => {
+        if (index) detail.append(' · ');
+        detail.append(kindSpan(found.card, `${title} ${found.count}`));
+      });
     }
     const state = group.querySelector('.group-state');
     state.replaceChildren();

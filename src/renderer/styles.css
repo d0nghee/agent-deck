@@ -4045,8 +4045,7 @@ body {
   box-shadow: inset 3px 0 0 var(--warn);
 }
 
-.tool-group[data-status='running'] > summary .group-title,
-.tool[data-status='running'] > summary .tool-title {
+.tool-group[data-status='running'] > summary .group-title {
   color: var(--warn);
 }
 
@@ -4093,4 +4092,53 @@ body {
 .md a strong,
 .md a code {
   color: inherit;
+}
+
+/* ---------- 작업 종류별 색 ---------- */
+/* 명령·읽기·수정·검색·웹·에이전트·목록을 색으로 가린다. 글자가 읽히게 본문 색을 조금 섞는다. */
+[data-kind='terminal'] {
+  --kind: #7aa2f7;
+}
+
+[data-kind='code'] {
+  --kind: #56d4dd;
+}
+
+[data-kind='file'] {
+  --kind: #9fb3c8;
+}
+
+[data-kind='edit'] {
+  --kind: #6fcf97;
+}
+
+[data-kind='search'] {
+  --kind: #ec9cd0;
+}
+
+[data-kind='globe'] {
+  --kind: #e5a05a;
+}
+
+[data-kind='agent'] {
+  --kind: #b79cf0;
+}
+
+[data-kind='list'] {
+  --kind: #f0a78c;
+}
+
+.tool[data-kind] > summary .tool-icon {
+  color: color-mix(in srgb, var(--kind, var(--text-2)) 85%, var(--text));
+  background: color-mix(in srgb, var(--kind, var(--text)) 16%, transparent);
+}
+
+.tool[data-kind] > summary .tool-title,
+.group-kind {
+  color: color-mix(in srgb, var(--kind, var(--text-2)) 80%, var(--text));
+}
+
+.group-kind {
+  font-family: inherit;
+  font-weight: 600;
 }
