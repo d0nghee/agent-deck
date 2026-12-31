@@ -4035,3 +4035,62 @@ body {
     background: linear-gradient(var(--warn), var(--warn)) 0 0 / 100% 3px no-repeat;
   }
 }
+
+/* ---------- 돌고 있는 작업 묶음 ---------- */
+/* 실행 중인 묶음만 경고색 테두리·바탕·왼쪽 줄로 구분하고, 끝난 묶음은 한 단계 가라앉힌다. */
+.tool-group[data-status='running'],
+.tool[data-status='running'] {
+  border-color: color-mix(in srgb, var(--warn) 65%, transparent);
+  background: color-mix(in srgb, var(--warn) 9%, var(--panel));
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+
+.tool-group[data-status='running'] > summary .group-title,
+.tool[data-status='running'] > summary .tool-title {
+  color: var(--warn);
+}
+
+.tool-group[data-status='running'] > summary .group-detail {
+  color: var(--text);
+}
+
+.tool-group[data-status='running'] .spinner,
+.tool[data-status='running'] .spinner {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  border-top-color: var(--warn);
+}
+
+.tool-group[data-status='running'] .tool[data-status='running'] {
+  box-shadow: none; /* 묶음 안의 카드는 줄을 겹쳐 그리지 않는다 */
+}
+
+.tool-group[data-status='done'] > summary .group-title {
+  color: var(--text-2);
+}
+
+.tool-group[data-status='done'] {
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+
+.tool-group[data-status='error'] {
+  border-color: color-mix(in srgb, var(--del) 45%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--del) 70%, transparent);
+}
+
+/* ---------- 답변의 강조 글자 ---------- */
+/* 굵은 글자는 에이전트 색, 문장 속 코드는 강조색으로 읽히게 한다. */
+.md strong {
+  color: color-mix(in srgb, var(--agent, var(--accent)) 72%, var(--text));
+}
+
+.md :not(pre) > code {
+  color: color-mix(in srgb, var(--accent) 70%, var(--text));
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.md a strong,
+.md a code {
+  color: inherit;
+}
