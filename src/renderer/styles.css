@@ -1481,7 +1481,7 @@ body.pane-dragging * {
 .agents-head,
 .agent-row {
   display: grid;
-  grid-template-columns: 38px 110px minmax(0, 1fr) 120px minmax(0, 1fr) minmax(0, 1fr) 30px;
+  grid-template-columns: 38px 32px 46px 110px minmax(0, 1fr) 120px minmax(0, 1fr) minmax(0, 1fr) 30px;
   gap: 8px;
   align-items: center;
 }
@@ -4141,4 +4141,33 @@ body {
 .group-kind {
   font-family: inherit;
   font-weight: 600;
+}
+
+/* 에이전트 아이콘: 그림을 고른 아바타, 관리 창의 고르기 단추 */
+.avatar.pictured,
+.chat-empty-mark.pictured {
+  background: center / cover no-repeat var(--agent);
+}
+
+.agent-row .icon-pick {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: #161616;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.agent-row input.glyph {
+  text-align: center;
+  padding: 6px 2px;
+}
+
+.agents-head .wide {
+  grid-column: span 2;
 }

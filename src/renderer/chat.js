@@ -254,6 +254,16 @@ function createChatView(handlers) {
   const tools = new Map(); // 도구 ID -> 카드 구성 요소
   const permissions = new Map(); // requestId -> 카드
   let agentName = '';
+  let agentIcon = '';
+
+  // 아바타: 고른 그림이나 글자, 없으면 이름 첫 글자.
+  function paintAvatar(node) {
+    const image = agentIcon.startsWith('data:image/');
+    node.classList.toggle('pictured', image);
+    node.style.backgroundImage = image ? `url("${agentIcon}")` : '';
+    node.textContent = image ? '' : agentIcon || (agentName || '?').slice(0, 1).toUpperCase();
+    return node;
+  }
   let streaming = null; // 스트리밍 중인 답변 { node, text }
   let turn = null; // 에이전트가 답하고 있는 묶음(.turn-body). 내 메시지가 오면 끊는다.
   let lastAssistant = '';
@@ -628,7 +638,7 @@ function createChatView(handlers) {
     if (list.children.length) return;
     const empty = chatEl('div', 'chat-empty');
     empty.append(
-      chatEl('div', 'chat-empty-mark', (agentName || '?').slice(0, 1).toUpperCase()),
+      paintAvatar(chatEl('div', 'chat-empty-mark')),
       chatEl('div', 'chat-empty-title', resumed ? `${agentName || '에이전트'} 대화 이어가기` : `${agentName || '에이전트'}와 새 대화`),
       chatEl('div', 'chat-empty-hint', resumed ? '이전 내용은 표시되지 않습니다.' : '아래 입력창에 메시지를 쓰면 시작됩니다.'),
     );
@@ -640,7 +650,7 @@ function createChatView(handlers) {
     if (turn) return turn;
     clearEmpty();
     const row = chatEl('div', 'turn');
-    const avatar = chatEl('div', 'avatar', (agentName || '?').slice(0, 1).toUpperCase());
+    const avatar = paintAvatar(chatEl('div', 'avatar'));
     const column = chatEl('div', 'turn-col');
     const body = chatEl('div', 'turn-body');
     column.append(chatEl('div', 'turn-name', agentName), body);
@@ -1078,11 +1088,12 @@ function createChatView(handlers) {
     removePending,
     clearPending,
     // 에이전트 이름과 색. 아바타와 강조 색에 쓴다.
-    setAgent(name, color) {
+    setAgent(name, color, icon = '') {
       agentName = name;
+      agentIcon = typeof icon === 'string' ? icon : '';
       root.style.setProperty('--agent', color);
       for (const node of list.querySelectorAll('.turn-name')) node.textContent = name;
-      for (const node of list.querySelectorAll('.avatar')) node.textContent = name.slice(0, 1).toUpperCase();
+      for (const node of list.querySelectorAll('.avatar, .chat-empty-mark')) paintAvatar(node);
     },
     // 예전 대화 내용으로 화면을 채운다. items: [{ type: 'user' | 'assistant' | 'tool', ... }]
     // page: 항목 배열, 또는 { items, before, more } — more가 참이면 위로 스크롤할 때 앞부분을 이어서 불러온다.

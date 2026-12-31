@@ -133,6 +133,16 @@ function isDirectory(dir) {
   }
 }
 
+// 대화 화면의 아바타: 글자(이모지 포함 두 글자까지)이거나 작은 그림(data URL).
+function cleanIcon(value) {
+  if (typeof value !== 'string') return '';
+  if (value.startsWith('data:')) {
+    return value.length <= 80000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : '';
+  }
+  const parts = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value.trim())];
+  return parts.slice(0, 2).map((part) => part.segment).join('');
+}
+
 function cleanAgents(list, homes) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
@@ -158,6 +168,7 @@ function cleanAgents(list, homes) {
       name,
       command: String(item.command ?? '').trim(),
       color,
+      icon: cleanIcon(item.icon),
       history: historyKind,
       resumeCommand,
       updatePackage,

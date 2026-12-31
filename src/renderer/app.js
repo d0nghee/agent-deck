@@ -984,7 +984,7 @@ function syncPanes() {
     pane.name.style.color = agent.color;
     pane.folder.textContent = baseName(entry.cwd) || entry.cwd;
     pane.folder.title = `${entry.cwd}\n클릭하면 이 칸의 작업 폴더를 바꿉니다`;
-    if (pane.chat) pane.chat.setAgent(agent.name, agent.color);
+    if (pane.chat) pane.chat.setAgent(agent.name, agent.color, agent.icon);
     const chatCapable = Boolean(chatKind(agent));
     // 채팅 칸에는 '이어 열기' 대신 '요약해 새 대화'를 둔다(긴 대화를 그대로 이어 열면 압축에 오래 걸린다).
     pane.resumeButton.classList.toggle('hidden', Boolean(pane.chat) || !agent.resumeCommand);
@@ -3365,8 +3365,50 @@ function agentRow(agent) {
   const color = el('input');
   color.type = 'color';
   color.value = agent.color;
+  // 아바타: 누르면 그림을 고르고, 옆 칸에 글자나 이모지를 적는다.
+  const picture = el('button', 'icon-pick');
+  picture.type = 'button';
+  picture.title = '그림 고르기 (우클릭: 지우기)';
+  const glyph = el('input', 'glyph');
+  glyph.type = 'text';
+  glyph.maxLength = 8;
+  glyph.title = '글자나 이모지';
+  const image = String(agent.icon || '').startsWith('data:image/');
+  row.dataset.image = image ? agent.icon : '';
+  glyph.value = image ? '' : agent.icon || '';
+  const file = el('input');
+  file.type = 'file';
+  file.accept = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml';
+  const preview = () => {
+    picture.style.background = row.dataset.image ? `center / cover no-repeat url("${row.dataset.image}")` : color.value;
+    picture.textContent = row.dataset.image ? '' : glyph.value.trim() || name.value.trim().slice(0, 1).toUpperCase();
+  };
+  picture.addEventListener('click', () => file.click());
+  picture.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    row.dataset.image = '';
+    preview();
+  });
+  file.addEventListener('change', async () => {
+    const chosen = file.files && file.files[0];
+    file.value = '';
+    if (!chosen) return;
+    try {
+      row.dataset.image = await avatarImage(chosen);
+      glyph.value = '';
+      preview();
+    } catch {
+      toast('그림을 읽지 못했습니다.');
+    }
+  });
+  glyph.addEventListener('input', () => {
+    if (glyph.value.trim()) row.dataset.image = '';
+    preview();
+  });
+  color.addEventListener('input', preview);
   const name = el('input', 'name');
   name.type = 'text';
+  name.addEventListener('input', preview);
   name.placeholder = '예: Antigravity';
   name.value = agent.name;
   const command = el('input', 'cmd command');
@@ -3404,8 +3446,23 @@ function agentRow(agent) {
   const remove = el('button', 'pane-close', '×');
   remove.title = '삭제';
   remove.addEventListener('click', () => row.remove());
-  row.append(color, name, command, history, resume, update, remove);
+  row.append(color, picture, glyph, name, command, history, resume, update, remove);
+  preview();
   return row;
+}
+
+// 고른 그림을 가운데 맞춰 96px 정사각형으로 줄인다(설정 파일에 그대로 저장된다).
+async function avatarImage(file) {
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement('canvas');
+  canvas.width = 96;
+  canvas.height = 96;
+  const side = Math.min(bitmap.width, bitmap.height);
+  canvas
+    .getContext('2d')
+    .drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 96, 96);
+  bitmap.close();
+  return canvas.toDataURL('image/png');
 }
 
 function openAgentsModal() {
@@ -3422,6 +3479,7 @@ async function saveAgents() {
   const list = [...document.querySelectorAll('#agents-rows .agent-row')].map((row) => ({
     id: row.dataset.id,
     color: row.querySelector('input[type=color]').value,
+    icon: row.dataset.image || row.querySelector('input.glyph').value.trim(),
     name: row.querySelector('input.name').value.trim(),
     command: row.querySelector('input.command').value.trim(),
     history: row.querySelector('select.history').value,
